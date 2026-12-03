@@ -794,6 +794,9 @@ const state = {
   autoPeriod: false,
   // nomor urut awal per periode "YYMM" yang diisi user (mode Masa Pajak)
   starts: {},
+  // masa pajak "YYMM" yang TIDAK dicentang (tidak dikonversi); dikosongkan
+  // setiap kali file baru dimuat, jadi bawaannya semua masa pajak ikut
+  periodOff: new Set(),
   // digit tahun di nomor jurnal: 4 (PENJ.2026.01.001) atau 2 (PENJ.26.01.001);
   // berlaku untuk semua jenis data dan diingat di browser
   yearDigits: 4,
@@ -908,6 +911,33 @@ function startIndex() {
 function periodStart(key) {
   const n = parseInt(state.starts[key], 10);
   return Number.isFinite(n) && n > 0 ? n : startIndex();
+}
+
+// Semua masa pajak di file (dari baris yang lengkap datanya), termasuk yang
+// tidak dicentang: [{ key: "2610", count, on }]. Dipakai daftar centang di langkah 2.
+function periodChoices() {
+  if (!state.autoPeriod) return [];
+  const counts = {};
+  for (const r of state.records) if (r.baseValid) counts[r.period] = (counts[r.period] || 0) + 1;
+  return Object.keys(counts)
+    .sort()
+    .map((key) => ({ key, count: counts[key], on: !state.periodOff.has(key) }));
+}
+
+// Baris yang masa pajaknya tidak dicentang ikut "Dilewati" dengan alasan
+// sendiri. Status asli baris disimpan (baseValid dkk.) supaya bisa dicentang lagi.
+const OUTSIDE_REASON = "Di luar masa pajak yang dipilih";
+function applyPeriodFilter() {
+  for (const r of state.records) {
+    if (r.baseValid === undefined) {
+      r.baseValid = r.valid;
+      r.baseRetur = r.retur;
+    }
+    r.outside = state.autoPeriod && r.baseValid && state.periodOff.has(r.period);
+    r.valid = r.baseValid && !r.outside;
+    r.retur = r.baseRetur && !r.outside;
+    r.reasons = r.outside ? [OUTSIDE_REASON] : r.reasons.filter((x) => x !== OUTSIDE_REASON);
+  }
 }
 
 // Faktur valid dikelompokkan per periode jurnal: [{ key: "2601", count, start }].
@@ -1065,6 +1095,15 @@ function renderPeriod() {
     hideResult();
     updateAll();
   });
+  el.periodList.addEventListener("change", (e) => {
+    const box = e.target.closest("[data-period-on]");
+    if (!box) return;
+    if (box.checked) state.periodOff.delete(box.dataset.periodOn);
+    else state.periodOff.add(box.dataset.periodOn);
+    applyPeriodFilter();
+    hideResult();
+    updateAll();
+  });
   el.periodList.addEventListener("click", (e) => {
     const chip = e.target.closest("[data-continue]");
     if (!chip) return;
@@ -1116,29 +1155,33 @@ function renderPeriods(groups) {
     return;
   }
 
+  const choices = periodChoices();
   el.periodSource.innerHTML =
-    groups.length > 1
-      ? `Bulan &amp; tahun dibaca dari kolom <b>Masa Pajak</b>. File ini berisi ${groups.length} masa pajak, nomor urut dihitung terpisah untuk masing-masing.`
+    choices.length > 1
+      ? `Bulan &amp; tahun dibaca dari kolom <b>Masa Pajak</b>. File ini berisi ${choices.length} masa pajak: centang yang ingin dikonversi. Nomor urut dihitung terpisah untuk masing-masing.`
       : "Bulan &amp; tahun dibaca dari kolom <b>Masa Pajak</b> di file Excel.";
 
   // Susun ulang baris hanya jika daftar periode (atau jenis data) berubah,
   // supaya kursor tidak hilang saat mengetik nomor urut.
-  const sig = `${state.mode.id}:${groups.map((g) => g.key).join(",")}`;
+  const sig = `${state.mode.id}:${choices.map((g) => g.key).join(",")}`;
   if (el.periodList.dataset.sig !== sig) {
     el.periodList.dataset.sig = sig;
     el.periodList.innerHTML =
-      groups
+      choices
         .map(
           (g) => `
         <div class="period-row" data-period="${g.key}">
-          <div class="period-name">
-            <strong>${esc(periodLabel(g.key))}</strong>
-            <span class="muted small period-count"></span>
-          </div>
+          <label class="period-name">
+            <input type="checkbox" data-period-on="${g.key}" ${g.on ? "checked" : ""} />
+            <span>
+              <strong>${esc(periodLabel(g.key))}</strong>
+              <span class="muted small period-count"></span>
+            </span>
+          </label>
           <div class="period-start">
             <label for="start-${g.key}">Mulai dari nomor urut</label>
             <input type="number" id="start-${g.key}" data-start="${g.key}" min="1" step="1"
-              inputmode="numeric" value="${g.start}" />
+              inputmode="numeric" value="${periodStart(g.key)}" />
           </div>
           <div class="period-jv">
             <span class="period-range"></span>
@@ -1148,9 +1191,20 @@ function renderPeriods(groups) {
         )
         .join("") || `<p class="muted small">Belum ada ${nounOf(state.mode)} yang bisa diproses.</p>`;
   }
+  const noun = nounOf(state.mode);
+  for (const c of choices) {
+    const row = el.periodList.querySelector(`[data-period="${c.key}"]`);
+    row.classList.toggle("off", !c.on);
+    row.querySelector("[data-period-on]").checked = c.on;
+    row.querySelector("[data-start]").disabled = !c.on;
+    row.querySelector(".period-count").textContent = c.on ? `${c.count} ${noun}` : `${c.count} ${noun} · tidak dikonversi`;
+    if (!c.on) {
+      row.querySelector(".period-range").innerHTML = `<span class="muted small">Dilewati</span>`;
+      row.querySelector("[data-continue]").classList.add("hidden");
+    }
+  }
   for (const g of groups) {
     const row = el.periodList.querySelector(`[data-period="${g.key}"]`);
-    row.querySelector(".period-count").textContent = `${g.count} ${nounOf(state.mode)}`;
     row.querySelector(".period-range").innerHTML = jvRange(g)
       .split(" s/d ")
       .map((jv) => `<code>${esc(jv)}</code>`)
@@ -1162,6 +1216,7 @@ function renderPeriods(groups) {
 // Dipanggil saat file baru dimuat agar daftar periode disusun ulang
 function resetPeriods() {
   state.starts = {};
+  state.periodOff = new Set();
   delete el.periodList.dataset.sig;
 }
 
@@ -1610,6 +1665,7 @@ function processRows() {
     const unique = new Set(sheets.map((s) => short(s.name))).size === sheets.length;
     for (const r of state.records) r.tag = unique ? short(r.sheet) : r.sheet;
   }
+  applyPeriodFilter();
 }
 
 function announcePeriods() {
@@ -1807,16 +1863,23 @@ function readiness(groups) {
   const validCount = state.records.filter((r) => r.valid).length;
   const [first] = groups;
   const noun = nounOf(state.mode);
+  const choices = periodChoices();
+  const noneChecked = choices.length > 0 && !groups.length;
 
   return [
     { ok: true, label: "Jenis data", sub: state.mode.title, step: "step1" },
     {
-      ok: true,
+      ok: !noneChecked,
       label: "Periode",
-      sub: !first
+      hint: "Centang minimal satu masa pajak di langkah 2.",
+      sub: noneChecked
+        ? "Belum ada masa pajak yang dicentang"
+        : !first
         ? `Dari Masa Pajak · menunggu ${noun} valid`
-        : groups.length > 1
-        ? `Dari Masa Pajak · ${groups.map((g) => periodLabel(g.key)).join(", ")}`
+        : groups.length > 1 || choices.length > 1
+        ? `Dari Masa Pajak · ${groups.map((g) => periodLabel(g.key)).join(", ")}${
+            choices.length > groups.length ? ` (${groups.length} dari ${choices.length} masa pajak)` : ""
+          }`
         : `${periodLabel(first.key)}${state.autoPeriod ? " (Masa Pajak)" : ""} · mulai ${jvNumber(
             state.mode, first.key, first.start
           )}`,

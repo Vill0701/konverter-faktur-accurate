@@ -18,6 +18,8 @@ Jenis data yang didukung:
 
 `YYYY.MM` diambil otomatis dari kolom **Masa Pajak** di Excel (mis. `Januari 2026` → `2026.01`), nomor urut
 (`001`) diisi pengguna. Jika satu file berisi beberapa masa pajak, nomor urut dihitung terpisah per masa pajak.
+Setiap masa pajak di file tampil sebagai daftar centang di langkah 2: hanya masa pajak yang dicentang yang
+dikonversi, baris lainnya ditandai *Dilewati: di luar masa pajak yang dipilih*. Bawaannya semua dicentang.
 File tanpa kolom Masa Pajak tetap bisa dipakai dengan memilih bulan & tahun secara manual.
 
 Tahun bisa ditulis **4 digit** (`PENJ.2026.01.001`, bawaan) atau **2 digit** (`PENJ.26.01.001`) lewat pilihan
