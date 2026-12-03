@@ -153,6 +153,7 @@ const MODES = [
     },
     accounts: purchaseAccounts(true),
     returAccount: purchaseReturnAccount(true),
+    supplierAccounts: true,
     lines: purchaseLines,
   },
   {
@@ -169,6 +170,7 @@ const MODES = [
     columns: purchaseColumns(false),
     accounts: purchaseAccounts(true),
     returAccount: purchaseReturnAccount(true),
+    supplierAccounts: true,
     lines: purchaseLines,
   },
   {
@@ -192,6 +194,7 @@ const MODES = [
     schemaStar: (a) => a.amount.includes("PPN"),
     accounts: purchaseAccounts(false),
     returAccount: purchaseReturnAccount(false),
+    supplierAccounts: true,
     lines(r, a, total) {
       return `
             <ACCOUNTLINE operation="Add">
@@ -343,9 +346,11 @@ function purchaseAccounts(creditable) {
     {
       key: "purchase", label: "Akun Pembelian", side: "debit",
       amount: creditable ? "DPP" : "DPP + PPN",
-      hint: creditable
-        ? "Biaya/persediaan dari pembelian (sebelum PPN)."
-        : "Biaya/persediaan dari pembelian. PPN ikut digabung ke akun ini.",
+      hint:
+        (creditable
+          ? "Biaya/persediaan dari pembelian (sebelum PPN)."
+          : "Biaya/persediaan dari pembelian. PPN ikut digabung ke akun ini.") +
+        " Dipakai untuk supplier yang tidak ada di daftar akun per supplier.",
       suggestions: [
         ["5000.01", "Material"],
         ["5000.02", "Bahan Pembantu"],
@@ -673,7 +678,7 @@ function buildXml(mode, records, accounts, jvs) {
     transactions += `
         <JV operation="Add" REQUESTID="${requestId}">
             <TRANSACTIONID>148</TRANSACTIONID>
-            ${mode.lines(r, rec.retur ? returAccounts : accounts, total)}
+            ${mode.lines(r, recordAccounts(mode, rec, accounts, returAccounts), total)}
             <JVNUMBER>${jvs[i]}</JVNUMBER>
             <TRANSDATE>${r.date}</TRANSDATE>
             <SOURCE>GL</SOURCE>
@@ -687,6 +692,14 @@ function buildXml(mode, records, accounts, jvs) {
   });
 
   return `<?xml version="1.0"?>\n<NMEXML EximID="1" BranchCode="${BRANCH_CODE}" ACCOUNTANTCOPYID="">\n<TRANSACTIONS OnError="CONTINUE">\n${transactions}\n</TRANSACTIONS>\n</NMEXML>`;
+}
+
+// Akun untuk satu baris: akun retur untuk faktur retur; selain itu Akun
+// Pembelian diganti akun supplier jika supplier-nya ada di daftar.
+function recordAccounts(mode, rec, accounts, returAccounts) {
+  if (rec.retur) return returAccounts;
+  const sup = mode.supplierAccounts ? supplierFor(rec) : null;
+  return sup ? { ...accounts, purchase: esc(sup.account.trim()) } : accounts;
 }
 
 function formatDate(serial) {
@@ -730,6 +743,10 @@ const el = {
   periodList: $("periodList"),
   accountFields: $("accountFields"),
   journalSchema: $("journalSchema"),
+  supplierBlock: $("supplierBlock"),
+  supplierRows: $("supplierRows"),
+  supplierSummary: $("supplierSummary"),
+  supplierFile: $("supplierFile"),
   dropzone: $("dropzone"),
   fileInput: $("fileInput"),
   fileCard: $("fileCard"),
@@ -783,6 +800,9 @@ const state = {
   // digit tahun di nomor jurnal: 4 (PENJ.2026.01.001) atau 2 (PENJ.26.01.001);
   // berlaku untuk semua jenis data dan diingat di browser
   yearDigits: 4,
+  // daftar akun pembelian per supplier, dipakai bersama B1/B2/B3:
+  // [{ name, npwp, account, note }]
+  suppliers: [],
   storageOk: null,
   downloadUrl: null,
 };
@@ -1013,6 +1033,7 @@ function setMode(id) {
   el.historyModeLabel.textContent = mode.title.replace("Faktur Pajak ", "");
 
   renderAccounts();
+  renderSuppliers();
   renderColumnsHelp();
   // Setiap jenis data membaca sheet-nya sendiri, jadi baris diproses ulang
   if (state.file) processRows();
@@ -1280,8 +1301,10 @@ function updateChipsAndSchema() {
         const acc = values[a.key];
         const d = a.side === "debit";
         const star = state.mode.schemaStar?.(a) ? "*" : "";
+        const label = a.label.replace("Akun ", "") +
+          (a.key === "purchase" && state.mode.supplierAccounts && state.suppliers.length ? " / akun supplier" : "");
         return `<tr>
-        <td>${d ? "" : "&emsp;&emsp;"}${acc ? `<strong>${esc(acc)}</strong>` : `<span class="muted">[belum diisi]</span>`} <span class="muted">${esc(a.label.replace("Akun ", ""))}</span></td>
+        <td>${d ? "" : "&emsp;&emsp;"}${acc ? `<strong>${esc(acc)}</strong>` : `<span class="muted">[belum diisi]</span>`} <span class="muted">${esc(label)}</span></td>
         <td class="amt d">${d ? esc(a.amount) + star : ""}</td>
         <td class="amt c">${d ? "" : esc(a.amount) + star}</td>
       </tr>`;
@@ -1306,6 +1329,269 @@ function updateChipsAndSchema() {
     ${table(normal)}
     ${ret && returCount() ? `<div class="schema-title">Bentuk jurnal untuk faktur retur (nilai minus)</div>${table(retur())}` : ""}
     ${state.mode.schemaNote ? `<div class="schema-note">* ${esc(state.mode.schemaNote)}</div>` : ""}`;
+}
+
+// =================================================================
+// AKUN PEMBELIAN PER SUPPLIER (Masukan B1, B2, B3)
+// Satu daftar dipakai bersama semua jenis faktur masukan, disimpan di
+// browser ini dan bisa diekspor/diimpor sebagai file Excel. Supplier
+// dicocokkan lewat NPWP; baris daftar tanpa NPWP dicocokkan lewat nama.
+// Supplier yang tidak ada di daftar memakai Akun Pembelian di atas.
+// =================================================================
+const SUPPLIER_STORE = "supplierAccounts";
+const SUPPLIER_HEADERS = ["Nama Supplier", "NPWP", "Kode Akun", "Keterangan"];
+
+// NPWP lama 15 digit = NPWP 16 digit tanpa "0" di depan; NPWP nol semua dianggap kosong
+function npwpKey(v) {
+  let d = String(v ?? "").replace(/\D/g, "");
+  if (d.length === 15) d = "0" + d;
+  return /^0*$/.test(d) ? "" : d;
+}
+const supplierNameKey = (v) => normKey(v ?? "");
+
+function loadSuppliers() {
+  const list = load(SUPPLIER_STORE, []);
+  state.suppliers = Array.isArray(list)
+    ? list.map((s) => ({
+        name: String(s?.name ?? ""),
+        npwp: String(s?.npwp ?? ""),
+        account: String(s?.account ?? ""),
+        note: String(s?.note ?? ""),
+      }))
+    : [];
+}
+
+function saveSuppliers() {
+  store(SUPPLIER_STORE, state.suppliers);
+}
+
+// Baris daftar untuk satu faktur (hanya yang kode akunnya terisi), atau null
+function supplierFor(r) {
+  const list = state.suppliers.filter((s) => s.account.trim());
+  const npwp = npwpKey(r.npwp);
+  if (npwp) {
+    const byNpwp = list.find((s) => npwpKey(s.npwp) === npwp);
+    if (byNpwp) return byNpwp;
+  }
+  const name = supplierNameKey(r.name);
+  return (name && list.find((s) => !npwpKey(s.npwp) && supplierNameKey(s.name) === name)) || null;
+}
+
+// Apakah supplier faktur ini sudah tercantum di daftar (kode akun boleh kosong)
+function supplierListed(r) {
+  const npwp = npwpKey(r.npwp);
+  const name = supplierNameKey(r.name);
+  return state.suppliers.some((s) =>
+    npwpKey(s.npwp) ? npwpKey(s.npwp) === npwp : !!name && supplierNameKey(s.name) === name
+  );
+}
+
+// Supplier di file yang belum ada di daftar, satu per NPWP (atau nama jika tanpa NPWP)
+function unlistedSuppliers() {
+  const seen = new Map();
+  for (const r of state.records) {
+    if (!r.valid || supplierListed(r)) continue;
+    const key = npwpKey(r.npwp) || "n:" + supplierNameKey(r.name);
+    if (!seen.has(key)) seen.set(key, { name: String(r.name).trim(), npwp: npwpKey(r.npwp), account: "", note: "" });
+  }
+  return [...seen.values()];
+}
+
+function renderSuppliers() {
+  const on = !!state.mode.supplierAccounts;
+  el.supplierBlock.classList.toggle("hidden", !on);
+  if (!on) return;
+  const input = (i, f, value, placeholder, extra = "") =>
+    `<input type="text" data-i="${i}" data-f="${f}" value="${esc(value)}" placeholder="${placeholder}"
+      autocomplete="off" spellcheck="false" ${extra} />`;
+  el.supplierRows.innerHTML = state.suppliers.length
+    ? state.suppliers
+        .map(
+          (s, i) => `
+      <tr data-row="${i}">
+        <td>${input(i, "name", s.name, "Mis. PT A")}</td>
+        <td>${input(i, "npwp", s.npwp, "16 digit", 'inputmode="numeric"')}</td>
+        <td class="acct">${input(i, "account", s.account, "Mis. 001")}</td>
+        <td>${input(i, "note", s.note, "Mis. Pembelian material")}</td>
+        <td class="num used"></td>
+        <td><button type="button" class="icon-btn danger" data-del="${i}" title="Hapus supplier" aria-label="Hapus supplier">${icon("i-trash")}</button></td>
+      </tr>`
+        )
+        .join("")
+    : `<tr class="empty-row"><td colspan="6">Belum ada supplier. Semua faktur memakai Akun Pembelian di atas.</td></tr>`;
+  updateSupplierStatus();
+}
+
+// Jumlah faktur per baris daftar & ringkasan; tidak menyusun ulang isian
+// supaya kursor tidak hilang saat mengetik.
+function updateSupplierStatus() {
+  if (!state.mode.supplierAccounts) return;
+  // Faktur retur selalu memakai Akun Retur Pembelian, jadi tidak dihitung
+  const valid = state.records.filter((r) => r.valid && !r.retur);
+  const used = new Map();
+  for (const r of valid) {
+    const s = supplierFor(r);
+    if (s) used.set(s, (used.get(s) || 0) + 1);
+  }
+  el.supplierRows.querySelectorAll("[data-row]").forEach((tr) => {
+    const s = state.suppliers[tr.dataset.row];
+    tr.querySelector(".used").textContent = state.file ? `${used.get(s) || 0} faktur` : "";
+    tr.querySelector(".acct").classList.toggle("missing", !s.account.trim());
+  });
+
+  if (!state.file || !state.records.some((r) => r.valid)) {
+    el.supplierSummary.innerHTML = `${icon("i-info")}<div class="notice-body">Setelah file Excel diunggah, jumlah faktur
+      per supplier tampil di sini dan supplier yang belum terdaftar bisa ditambahkan sekaligus.</div>`;
+    el.supplierSummary.className = "notice info";
+    return;
+  }
+  const mapped = [...used.values()].reduce((a, b) => a + b, 0);
+  const missing = unlistedSuppliers();
+  el.supplierSummary.className = `notice ${missing.length ? "warn" : "ok"}`;
+  el.supplierSummary.innerHTML = `${icon(missing.length ? "i-alert" : "i-check")}<div class="notice-body">
+    <strong>${mapped} dari ${valid.length} faktur</strong> memakai akun supplier; sisanya memakai Akun Pembelian di atas.${
+      returCount() ? " Faktur retur tetap memakai Akun Retur Pembelian." : ""
+    }
+    ${
+      missing.length
+        ? `<br>${missing.length} supplier di file ini belum ada di daftar.
+           <button type="button" class="chip" id="supplierFromFile">Tambahkan ${missing.length} supplier dari file</button>`
+        : ""
+    }</div>`;
+}
+
+function onSupplierInput(e) {
+  const input = e.target.closest("[data-f]");
+  if (!input) return;
+  state.suppliers[input.dataset.i][input.dataset.f] = input.value;
+  saveSuppliers();
+  hideResult();
+  updateAll();
+}
+
+function onSupplierClick(e) {
+  const del = e.target.closest("[data-del]");
+  if (del) {
+    state.suppliers.splice(Number(del.dataset.del), 1);
+    saveSuppliers();
+    renderSuppliers();
+    hideResult();
+    updateAll();
+    return;
+  }
+  if (e.target.closest("#supplierAdd")) {
+    state.suppliers.push({ name: "", npwp: "", account: "", note: "" });
+    saveSuppliers();
+    renderSuppliers();
+    el.supplierRows.querySelector(`[data-i="${state.suppliers.length - 1}"][data-f="name"]`).focus();
+    updateAll();
+  } else if (e.target.closest("#supplierFromFile")) {
+    const missing = unlistedSuppliers();
+    state.suppliers.push(...missing);
+    saveSuppliers();
+    renderSuppliers();
+    updateAll();
+    toast(`${missing.length} supplier ditambahkan. Isi kode akunnya di daftar.`, "info");
+    el.supplierRows.querySelector(`[data-i="${state.suppliers.length - missing.length}"][data-f="account"]`)?.focus();
+  } else if (e.target.closest("#supplierExport")) {
+    exportSuppliers();
+  } else if (e.target.closest("#supplierImport")) {
+    el.supplierFile.value = "";
+    el.supplierFile.click();
+  }
+}
+
+function exportSuppliers() {
+  if (typeof XLSX === "undefined") {
+    toast("Pembuat Excel gagal dimuat. Periksa koneksi internet lalu muat ulang halaman.", "error");
+    return;
+  }
+  // Semua kolom ditulis sebagai teks agar NPWP & kode akun tidak kehilangan nol di depan
+  const rows = state.suppliers.map((s) => [s.name, s.npwp, s.account, s.note]);
+  const sheet = XLSX.utils.aoa_to_sheet([SUPPLIER_HEADERS, ...rows]);
+  for (const cell of Object.keys(sheet)) {
+    if (cell[0] !== "!") sheet[cell].z = "@";
+  }
+  sheet["!cols"] = [{ wch: 36 }, { wch: 20 }, { wch: 12 }, { wch: 30 }];
+  const book = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book, sheet, "Akun Supplier");
+  XLSX.writeFile(book, "akun-pembelian-supplier.xlsx");
+}
+
+// Impor dari Excel/CSV berkolom Nama Supplier, NPWP, Kode Akun, Keterangan.
+// Supplier yang sudah ada (NPWP atau nama sama) diperbarui, sisanya ditambahkan.
+function importSuppliers(file) {
+  if (!file) return;
+  if (typeof XLSX === "undefined") {
+    toast("Pembaca Excel gagal dimuat. Periksa koneksi internet lalu muat ulang halaman.", "error");
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = (event) => {
+    try {
+      const book = XLSX.read(event.target.result, { type: "array" });
+      const rows = XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]], { defval: "" });
+      const get = (row, names) => {
+        const norm = {};
+        for (const [k, v] of Object.entries(row)) norm[normKey(k)] = v;
+        for (const n of names) if (norm[n] !== undefined && norm[n] !== "") return String(norm[n]).trim();
+        return "";
+      };
+      let added = 0;
+      let updated = 0;
+      for (const row of rows) {
+        const s = {
+          name: get(row, ["namasupplier", "supplier", "namapenjual", "nama"]),
+          npwp: get(row, ["npwp", "npwpnik", "npwpsupplier", "npwppenjual"]),
+          account: get(row, ["kodeakun", "akun", "noakun", "nomorakun", "akunpembelian"]),
+          note: get(row, ["keterangan", "deskripsi", "namaakun"]),
+        };
+        if (!s.name && !s.npwp) continue;
+        if (npwpKey(s.npwp)) s.npwp = npwpKey(s.npwp);
+        const existing = state.suppliers.find((x) =>
+          npwpKey(s.npwp)
+            ? npwpKey(x.npwp) === npwpKey(s.npwp)
+            : !npwpKey(x.npwp) && supplierNameKey(x.name) === supplierNameKey(s.name)
+        );
+        if (existing) {
+          Object.assign(existing, s);
+          updated++;
+        } else {
+          state.suppliers.push(s);
+          added++;
+        }
+      }
+      if (!added && !updated) {
+        toast("Tidak ada supplier yang terbaca. Pastikan ada kolom Nama Supplier/NPWP dan Kode Akun.", "error");
+        return;
+      }
+      saveSuppliers();
+      renderSuppliers();
+      hideResult();
+      updateAll();
+      toast(`${added} supplier ditambahkan, ${updated} diperbarui.`, "success");
+    } catch (error) {
+      console.error("Error importing suppliers:", error);
+      toast("File daftar supplier tidak dapat dibaca: " + error.message, "error");
+    }
+  };
+  reader.onerror = () => toast("Gagal membaca file.", "error");
+  reader.readAsArrayBuffer(file);
+}
+
+// Label akun di pratinjau (kolom Penjual) untuk jenis faktur masukan
+function purchaseTag(r) {
+  if (!state.mode.supplierAccounts || !r.valid) return "";
+  const values = accountValues();
+  if (r.retur) {
+    return `<div class="acct-tag"><span class="code-tag">Akun retur ${esc(values.purchaseReturn || "belum diisi")}</span></div>`;
+  }
+  const s = supplierFor(r);
+  if (s) {
+    const note = s.note.trim() ? ` · ${esc(s.note.trim())}` : "";
+    return `<div class="acct-tag"><span class="code-tag supplier">Akun ${esc(s.account.trim())}${note}</span></div>`;
+  }
+  return `<div class="acct-tag"><span class="code-tag">Akun default ${esc(values.purchase || "belum diisi")}</span></div>`;
 }
 
 // =================================================================
@@ -1478,7 +1764,7 @@ function renderFile(jvs = jvNumbers(periodGroups())) {
         }${r.retur ? `<span class="code-tag retur">Retur</span> ` : ""}${
           r.code ? `<span class="code-tag">Kode ${esc(r.code)}</span> ` : ""
         }${displayDate(r.date)}</div></td>
-        <td class="name">${esc(r.name ?? "–")}<div class="npwp">${esc(r.nameNote ?? r.npwp ?? "")}</div></td>
+        <td class="name">${esc(r.name ?? "–")}<div class="npwp">${esc(r.nameNote ?? r.npwp ?? "")}</div>${purchaseTag(r)}</td>
         <td class="num hide-sm">${fmtNum(r.dpp)}</td>
         <td class="num hide-sm">${
           r.ppnIgnored !== undefined
@@ -1630,6 +1916,7 @@ function updateAll() {
   renderPeriods(groups);
   renderReturBlock();
   updateChipsAndSchema();
+  updateSupplierStatus();
   renderFile(jvNumbers(groups));
 
   const items = readiness(groups);
@@ -1876,6 +2163,9 @@ async function deleteAllHistory() {
 // =================================================================
 function bindEvents() {
   el.accountFields.addEventListener("input", onAccountChange);
+  el.supplierBlock.addEventListener("input", onSupplierInput);
+  el.supplierBlock.addEventListener("click", onSupplierClick);
+  el.supplierFile.addEventListener("change", () => importSuppliers(el.supplierFile.files[0]));
   el.accountFields.addEventListener("click", (e) => {
     const chip = e.target.closest("[data-fill]");
     if (!chip) return;
@@ -1948,6 +2238,7 @@ function bindEvents() {
 // =================================================================
 renderModes();
 renderPeriod();
+loadSuppliers();
 bindEvents();
 const initial = location.hash.slice(1) || load("lastMode", "keluaran");
 state.mode = null;
