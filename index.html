@@ -134,6 +134,46 @@
             </div>
           </header>
           <div id="accountFields" class="account-list"></div>
+          <!-- Akun pembelian per supplier: hanya untuk Masukan B1/B2/B3 -->
+          <section class="supplier-block hidden" id="supplierBlock" aria-labelledby="supplierTitle">
+            <div class="supplier-head">
+              <div>
+                <h3 id="supplierTitle">Akun pembelian per supplier</h3>
+                <p class="muted small">
+                  Supplier di daftar ini memakai kode akunnya sendiri sebagai pengganti Akun Pembelian,
+                  mis. PT A &rarr; <code>001</code> Pembelian material, PT B &rarr; <code>007</code> Biaya transport.
+                  Dicocokkan lewat NPWP (atau nama jika NPWP dikosongkan). Satu daftar untuk B1, B2, dan B3.
+                </p>
+              </div>
+              <div class="supplier-tools">
+                <button type="button" class="btn btn-ghost btn-sm" id="supplierImport"
+                  title="Impor dari Excel/CSV berkolom Nama Supplier, NPWP, Kode Akun, Keterangan">
+                  <svg class="icon"><use href="#i-upload" /></svg><span>Impor</span>
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm" id="supplierExport" title="Simpan daftar sebagai file Excel">
+                  <svg class="icon"><use href="#i-download" /></svg><span>Ekspor</span>
+                </button>
+                <input type="file" id="supplierFile" accept=".xlsx,.xls,.csv" hidden />
+              </div>
+            </div>
+            <div class="notice info" id="supplierSummary"></div>
+            <div class="supplier-wrap">
+              <table class="supplier-table">
+                <thead>
+                  <tr>
+                    <th>Nama supplier</th>
+                    <th>NPWP</th>
+                    <th>Kode akun</th>
+                    <th>Keterangan</th>
+                    <th class="num">Di file</th>
+                    <th aria-label="Hapus"></th>
+                  </tr>
+                </thead>
+                <tbody id="supplierRows"></tbody>
+              </table>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="supplierAdd">+ Tambah supplier</button>
+          </section>
           <div id="journalSchema" class="schema"></div>
         </article>
 
@@ -283,7 +323,8 @@
           </li>
           <li>
             <strong>Isi nomor akun.</strong> Gunakan nomor akun persis seperti di daftar akun (Chart of Accounts)
-            Accurate Anda.
+            Accurate Anda. Untuk faktur masukan, supplier tertentu bisa diberi akun pembelian sendiri di
+            <em>Akun pembelian per supplier</em>; daftarnya bisa diekspor/diimpor sebagai file Excel.
           </li>
           <li>
             <strong>Unggah file Excel</strong> dari DJP/Coretax. Periksa tabel pratinjau: baris berstatus
