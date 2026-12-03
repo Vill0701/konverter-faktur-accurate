@@ -53,6 +53,13 @@ const MODES = [
     party: "Pembeli",
     parseNum: parseFloat,
     descSep: " - ",
+    // Kode transaksi 07 (FP 070…, PPN tidak dipungut): PPN tidak diakui,
+    // piutang = penjualan = harga jual saja, tanpa baris PPN Keluaran.
+    ppnIgnoredCodes: ["07"],
+    codeColumns: ["Kode Transaksi", "Kode Jenis Transaksi"],
+    schemaNote:
+      "Kode transaksi 07 (PPN tidak dipungut): PPN tidak diakui, piutang & penjualan = Harga Jual saja, tanpa baris PPN Keluaran.",
+    schemaStar: (a) => a.amount.includes("PPN"),
     columns: {
       invoiceNo: [
         "Nomor Faktur/Dokumen",
@@ -118,7 +125,10 @@ const MODES = [
                 <TXDATE/>
                 <POSTED/>
                 <CURRENCYNAME>IDR</CURRENCYNAME>
-            </ACCOUNTLINE>
+            </ACCOUNTLINE>${
+              r.ppnIgnored !== undefined
+                ? ""
+                : `
             <ACCOUNTLINE operation="Add">
                 <KeyID>2</KeyID>
                 <GLACCOUNT>${a.tax}</GLACCOUNT>
@@ -129,7 +139,8 @@ const MODES = [
                 <TXDATE/>
                 <POSTED/>
                 <CURRENCYNAME>IDR</CURRENCYNAME>
-            </ACCOUNTLINE>`;
+            </ACCOUNTLINE>`
+            }`;
     },
   },
   {
