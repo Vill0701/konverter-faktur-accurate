@@ -1436,3 +1436,11 @@ input:disabled {
     padding: 8px;
   }
 }
+
+.sheet-picker {
+  margin-top: 12px;
+}
+.sheet-picker #sheetHint:not(:empty) {
+  margin-top: 6px;
+  color: var(--warn);
+}

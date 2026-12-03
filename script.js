@@ -498,18 +498,23 @@ function isTotalRow(mode, row) {
   );
 }
 
-// Sheet sumber data untuk `mode`. Faktur: sheet pertama. PPh 21: semua sheet
-// yang memuat kolom wajibnya (Tabel 1A, Lampiran 3 - BP21, …) tanpa baris
-// TOTAL; jika tidak ada, sheet pertama agar peringatan format tetap bisa
-// menjelaskan kolom yang kurang dan menyarankan jenis data lain.
-function sourceSheets(mode) {
+// Sheet yang cocok untuk `mode` = sheet berisi data dengan kolom wajib lengkap
+const matchingSheets = (mode) =>
+  state.sheets.filter((s) => s.rows.length && missingColumns(mode, headersOf(s.rows)).length === 0);
+
+// Sheet sumber data untuk `mode`. Jika user memilih sheet sendiri (dropdown
+// "Sheet yang dikonversi"), sheet itu yang dipakai jenis data aktif.
+// Otomatis — faktur: sheet pertama yang kolom wajibnya lengkap. PPh 21: semua
+// sheet yang memuat kolom wajibnya (Tabel 1A, Lampiran 3 - BP21, …). Baris
+// TOTAL dibuang. Jika tidak ada yang cocok, sheet pertama agar peringatan
+// format tetap bisa menjelaskan kolom yang kurang dan menyarankan jenis data lain.
+function sourceSheets(mode, useChoice = true) {
   if (!state.sheets.length) return [];
-  if (mode.allSheets) {
-    const found = state.sheets
-      .filter((s) => missingColumns(mode, headersOf(s.rows)).length === 0)
-      .map((s) => ({ name: s.name, rows: s.rows.filter((row) => !isTotalRow(mode, row)) }));
-    if (found.length) return found;
-  }
+  const clean = (s) => ({ name: s.name, rows: s.rows.filter((row) => !isTotalRow(mode, row)) });
+  const chosen = useChoice && mode === state.mode && state.sheets.find((s) => s.name === state.sheetChoice);
+  if (chosen) return [clean(chosen)];
+  const found = matchingSheets(mode);
+  if (found.length) return (mode.allSheets ? found : found.slice(0, 1)).map(clean);
   return [state.sheets[0]];
 }
 
@@ -752,6 +757,9 @@ const el = {
   fileCard: $("fileCard"),
   fileName: $("fileName"),
   fileInfo: $("fileInfo"),
+  sheetPicker: $("sheetPicker"),
+  sheetSelect: $("sheetSelect"),
+  sheetHint: $("sheetHint"),
   changeFile: $("changeFile"),
   columnsHelpBody: $("columnsHelpBody"),
   previewArea: $("previewArea"),
@@ -784,7 +792,9 @@ const state = {
   file: null,
   // semua sheet di file: [{ name, rows }]; rawRows = baris jenis data aktif
   sheets: [],
-  // nama sheet yang dibaca jenis data aktif (hanya untuk PPh 21), mis. "Tabel 1A (85)"
+  // nama sheet yang dipilih user di dropdown; "" = otomatis (sheet yang kolomnya cocok)
+  sheetChoice: "",
+  // nama sheet yang dibaca jenis data aktif (jika file punya >1 sheet), mis. "Tabel 1A (85)"
   sourceLabels: [],
   rawRows: [],
   records: [],
@@ -1015,6 +1025,8 @@ function setMode(id) {
   const mode = MODES.find((m) => m.id === id) || MODES[0];
   const changed = mode !== state.mode;
   state.mode = mode;
+  // Jenis data lain biasanya ada di sheet lain: kembali ke pilihan otomatis
+  if (changed) state.sheetChoice = "";
   store("lastMode", mode.id);
 
   el.modeGrid.querySelectorAll("[data-mode]").forEach((c) => {
@@ -1634,15 +1646,9 @@ function handleFile(file) {
       const workbook = XLSX.read(event.target.result, { type: "array" });
       // Semua sheet dibaca; jenis data yang menentukan sheet mana yang dipakai
       state.sheets = workbook.SheetNames.map((name) => ({ name, rows: readRows(workbook.Sheets[name], name) }));
-      resetPeriods();
+      state.sheetChoice = "";
       state.file = file;
-      state.filter = "all";
-      hideResult();
-      processRows();
-      if (state.autoPeriod) announcePeriods();
-      else autoDetectPeriod();
-      updateAll();
-      promptRetur();
+      loadSheets();
     } catch (error) {
       console.error("Error processing file:", error);
       toast("File tidak dapat dibaca: " + error.message, "error");
@@ -1652,12 +1658,24 @@ function handleFile(file) {
   reader.readAsArrayBuffer(file);
 }
 
+// Proses ulang data setelah file diunggah atau sheet yang dikonversi diganti
+function loadSheets() {
+  resetPeriods();
+  state.filter = "all";
+  hideResult();
+  processRows();
+  if (state.autoPeriod) announcePeriods();
+  else autoDetectPeriod();
+  updateAll();
+  promptRetur();
+}
+
 function processRows() {
   const sheets = sourceSheets(state.mode);
   state.rawRows = sheets.flatMap((s) => s.rows);
   state.autoPeriod = state.rawRows.some((row) => readPeriod(row));
   state.records = state.rawRows.map((row) => extractRecord(state.mode, row));
-  state.sourceLabels = state.mode.allSheets ? sheets.map((s) => `${s.name} (${s.rows.length})`) : [];
+  state.sourceLabels = state.sheets.length > 1 ? sheets.map((s) => `${s.name} (${s.rows.length})`) : [];
   // Data dari beberapa sheet: tandai asal sheet tiap baris di pratinjau,
   // dengan nama pendek jika tidak bentrok ("Lampiran 3 - BP21" → "BP21")
   if (sheets.length > 1) {
@@ -1722,6 +1740,7 @@ function renderFile(jvs = jvNumbers(periodGroups())) {
   if (!hasFile) return;
 
   el.fileName.textContent = state.file.name;
+  renderSheetPicker();
   const sources = state.sourceLabels.length ? ` · sheet ${state.sourceLabels.join(", ")}` : "";
   el.fileInfo.textContent = `${(state.file.size / 1024).toFixed(1)} KB · ${state.rawRows.length} baris data${sources}`;
 
@@ -1786,6 +1805,31 @@ function renderFile(jvs = jvNumbers(periodGroups())) {
     }</td></tr>`;
 }
 
+// Dropdown "Sheet yang dikonversi", hanya untuk file dengan lebih dari 1 sheet.
+// Pilihan pertama = otomatis (sheet yang kolomnya cocok dengan jenis data).
+function renderSheetPicker() {
+  const many = state.sheets.length > 1;
+  el.sheetPicker.classList.toggle("hidden", !many);
+  if (!many) return;
+  const mode = state.mode;
+  const matching = new Set(matchingSheets(mode));
+  const autoNames = sourceSheets(mode, false).map((s) => s.name);
+  const option = (s) => {
+    const info = !s.rows.length ? "kosong" : `${s.rows.length} baris${matching.has(s) ? "" : ", kolom tidak cocok"}`;
+    return `<option value="${esc(s.name)}">${esc(s.name)} (${info})</option>`;
+  };
+  el.sheetSelect.innerHTML =
+    `<option value="">Otomatis: ${esc(autoNames.join(", "))}</option>` +
+    state.sheets.map(option).join("");
+  el.sheetSelect.value = state.sheetChoice;
+  const chosen = state.sheets.find((s) => s.name === state.sheetChoice);
+  el.sheetHint.textContent = !matching.size
+    ? `Tidak ada sheet yang kolomnya cocok untuk ${mode.title}.`
+    : chosen && !matching.has(chosen)
+      ? `Kolom sheet ini tidak cocok untuk ${mode.title}; pilih "Otomatis" atau sheet lain.`
+      : "";
+}
+
 function renderFormatWarning(validCount) {
   if (!state.records.length || validCount > 0) {
     el.formatWarning.classList.add("hidden");
@@ -1841,6 +1885,7 @@ function guessModeId(headers) {
 function clearFile() {
   state.file = null;
   state.sheets = [];
+  state.sheetChoice = "";
   state.sourceLabels = [];
   state.rawRows = [];
   state.records = [];
@@ -2174,6 +2219,10 @@ function bindEvents() {
   });
 
   el.fileInput.addEventListener("change", () => handleFile(el.fileInput.files[0]));
+  el.sheetSelect.addEventListener("change", () => {
+    state.sheetChoice = el.sheetSelect.value;
+    loadSheets();
+  });
   el.changeFile.addEventListener("click", () => {
     clearFile();
     el.fileInput.click();
