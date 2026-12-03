@@ -883,6 +883,99 @@ input:disabled {
   padding: 24px;
 }
 
+/* Akun pembelian per supplier (langkah 3, Masukan B1/B2/B3) */
+.supplier-block {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.supplier-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px 16px;
+  flex-wrap: wrap;
+}
+.supplier-head h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+.supplier-head p {
+  margin: 0;
+  max-width: 60ch;
+}
+.supplier-tools {
+  display: flex;
+  gap: 8px;
+}
+.supplier-block .notice {
+  margin: 12px 0;
+}
+.supplier-block .notice .chip {
+  margin-top: 6px;
+}
+.supplier-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  margin-bottom: 10px;
+}
+.supplier-table {
+  width: 100%;
+  min-width: 620px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.supplier-table th {
+  text-align: left;
+  font-weight: 700;
+  color: var(--text-2);
+  padding: 8px 8px;
+  border-bottom: 1px solid var(--border);
+  white-space: nowrap;
+}
+.supplier-table td {
+  padding: 5px 4px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+.supplier-table td:first-child {
+  padding-left: 8px;
+}
+.supplier-table tr:last-child td {
+  border-bottom: none;
+}
+.supplier-table input[type="text"] {
+  padding: 6px 8px;
+  font-size: 13px;
+  border-width: 1px;
+}
+.supplier-table td.acct input {
+  min-width: 80px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.supplier-table td.acct.missing input {
+  border-color: color-mix(in srgb, var(--warn) 60%, transparent);
+  background: var(--warn-soft);
+}
+.supplier-table .num {
+  text-align: right;
+  white-space: nowrap;
+  color: var(--muted);
+  padding-right: 8px;
+}
+.data-table .acct-tag {
+  margin-top: 3px;
+}
+.code-tag.supplier {
+  background: var(--primary-soft);
+  border-color: color-mix(in srgb, var(--primary) 30%, transparent);
+  color: var(--primary);
+}
+
 /* ---------- Buttons ---------- */
 .btn {
   font: inherit;
