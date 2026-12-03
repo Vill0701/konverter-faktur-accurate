@@ -421,6 +421,28 @@ input:disabled {
   display: block;
   font-size: 15px;
 }
+.period-name {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+}
+.period-name input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  flex: none;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+.period-row.off {
+  background: transparent;
+  border-style: dashed;
+}
+.period-row.off .period-name strong,
+.period-row.off .period-start {
+  opacity: 0.55;
+}
 .period-start label {
   display: block;
   font-size: 12px;
