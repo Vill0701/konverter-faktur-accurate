@@ -39,6 +39,29 @@ Format daftar faktur Keluaran/Masukan juga didukung:
 dan `Masa Pengkreditan` tidak dipakai. Format ini tidak punya kolom Masa Pajak, jadi bulan & tahun jurnal
 dipilih manual (terisi otomatis dari bulan terbanyak pada Tanggal Faktur).
 
+### PPN tidak dipungut / dibebaskan
+
+Kode transaksi diambil dari kolom `Kode Transaksi` atau, jika tidak ada, dari 2 digit pertama nomor faktur.
+
+- **Keluaran A2, kode 07** (faktur `070…`, PPN tidak dipungut): PPN tidak diakui. Piutang dan Penjualan = Harga Jual
+  saja, dan baris PPN Keluaran tidak dibuat.
+- **Masukan B3, kode 07/08** (PPN tidak dipungut/dibebaskan): PPN diabaikan, Pembelian dan Hutang = Harga Jual saja.
+
+### Akun pembelian per supplier (Masukan B1/B2/B3)
+
+Di langkah 3, bagian **Akun pembelian per supplier** memberi supplier tertentu akun pembeliannya sendiri,
+misalnya PT A → `001` Pembelian material dan PT B → `007` Biaya transport. Faktur dari supplier di daftar
+memakai kode akun itu sebagai pengganti **Akun Pembelian**; supplier lain tetap memakai Akun Pembelian biasa.
+
+- Supplier dicocokkan lewat **NPWP** (NPWP 15 digit lama dan 16 digit dianggap sama). Jika kolom NPWP di daftar
+  dikosongkan, supplier dicocokkan lewat **nama**.
+- Satu daftar dipakai bersama untuk B1, B2, dan B3, dan disimpan di browser ini.
+- **Ekspor** menyimpan daftar sebagai file Excel (`Nama Supplier`, `NPWP`, `Kode Akun`, `Keterangan`);
+  **Impor** membaca file Excel/CSV berkolom sama. Supplier yang sudah ada diperbarui, yang baru ditambahkan.
+- Setelah file faktur diunggah, tombol **Tambahkan … supplier dari file** memasukkan supplier yang belum
+  terdaftar sekaligus, tinggal isi kode akunnya. Tabel pratinjau menampilkan akun yang dipakai tiap faktur.
+- Faktur retur tetap memakai **Akun Retur Pembelian**.
+
 ### Faktur retur (nilai minus)
 
 Baris dengan **DPP atau PPN bernilai minus** dianggap retur. Saat file seperti ini diunggah, aplikasi meminta
