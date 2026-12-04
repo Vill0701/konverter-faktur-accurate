@@ -306,7 +306,7 @@ const PPH21_INCOME_LABELS = {
   "21-100-01": "Gaji", // pegawai tetap
   "21-100-02": "Pensiun", // pensiunan berkala
   "21-100-03": "Upah", // pegawai tidak tetap / tenaga kerja lepas
-  "21-100-07": "Honorarium", // tenaga ahli
+  "21-100-07": "Gaji", // tenaga ahli (tetap ditulis Gaji, bukan Honorarium)
 };
 
 function incomeLabel(r) {

@@ -94,7 +94,7 @@ satu jurnal:
   (`Info`, sheet berisi "Tidak ada data") dan baris `TOTAL` di akhir tabel diabaikan.
 - Baris Hutang PPh 21 hanya dibuat jika PPh-nya lebih dari 0 (penghasilan dengan tarif TER 0% cukup dua baris).
 - Tanggal jurnal = Tanggal Bukti Potong. Keterangan jurnal memakai sebutan sesuai Kode Objek Pajak:
-  `Gaji` (21-100-01), `Pensiun` (21-100-02), `Upah` (21-100-03), `Honorarium` (21-100-07), selain itu `Imbalan`,
+  `Gaji` (21-100-01), `Pensiun` (21-100-02), `Upah` (21-100-03), `Gaji` juga untuk bukan pegawai/tenaga ahli (21-100-07), selain itu `Imbalan`,
   mis. `Gaji BUDI SANTOSO - Januari 2026 - <nomor bukti potong>`.
 
 ## Cara pakai
