@@ -318,6 +318,7 @@ code {
   margin-bottom: 6px;
 }
 input[type="text"],
+input[type="search"],
 input[type="number"],
 select {
   width: 100%;
@@ -761,6 +762,8 @@ input:disabled {
 
 .table-toolbar {
   display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
   justify-content: space-between;
   align-items: center;
   margin: 16px 0 10px;
@@ -892,6 +895,100 @@ input:disabled {
 }
 .row-options .count {
   color: var(--muted);
+}
+.table-toolbar input[type="search"] {
+  flex: 1 1 220px;
+  max-width: 320px;
+  padding: 8px 12px;
+  font-size: 14px;
+}
+.data-table .pick {
+  text-align: center;
+}
+.data-table .pick input {
+  display: block;
+  width: 16px;
+  height: 16px;
+  margin: 2px auto 3px;
+  accent-color: var(--primary);
+}
+.data-table .pick span {
+  font-size: 11px;
+}
+.data-table tfoot td {
+  font-weight: 700;
+  border-top: 1px solid var(--border-strong);
+}
+.table-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 8px 0 14px;
+}
+.recap summary {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--primary);
+  cursor: pointer;
+}
+.recap .table-wrap {
+  max-height: none;
+  margin: 12px 0;
+}
+#dataButton span {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profile-side {
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.profile-list {
+  list-style: none;
+  margin: 12px 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.profile-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.profile-list input {
+  flex: 1;
+  min-width: 0;
+}
+.profile-list .icon-gap {
+  width: 34px;
+  flex: none;
+}
+.profile-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 10px;
+}
+.profile-form .check {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 8px;
+  font-size: 14px;
+}
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
 }
 .data-table .ignored {
   font-size: 11px;
@@ -1440,6 +1537,7 @@ input:disabled {
   }
   .brand-sub,
   #helpButton span,
+  #dataButton span,
   .status-pill .label {
     display: none;
   }

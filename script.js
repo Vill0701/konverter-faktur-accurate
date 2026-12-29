@@ -817,6 +817,12 @@ const el = {
   dupLabel: $("dupLabel"),
   skipDup: $("skipDup"),
   rowFilter: $("rowFilter"),
+  rowSearch: $("rowSearch"),
+  rowCount: $("rowCount"),
+  showAll: $("showAll"),
+  pickAll: $("pickAll"),
+  recap: $("recap"),
+  recapBody: $("recapBody"),
   docHeader: $("docHeader"),
   partyHeader: $("partyHeader"),
   baseHeader: $("baseHeader"),
@@ -839,6 +845,8 @@ const el = {
 };
 
 const state = {
+  // id perusahaan aktif; ditetapkan sekali saat halaman dimuat
+  profile: "",
   mode: MODES[0],
   file: null,
   // semua sheet di file: [{ name, rows }]; rawRows = baris jenis data aktif
@@ -862,6 +870,11 @@ const state = {
   // faktur tersebut serta faktur kembar dilewati; aktif lagi setiap file/jenis data baru
   journaled: new Map(),
   skipDup: true,
+  // baris (rowId) yang centangnya dihapus user di tabel pratinjau
+  unchecked: new Set(),
+  // pencarian di tabel, dan apakah semua baris ditampilkan (bawaan: ROW_LIMIT)
+  search: "",
+  showAll: false,
   // digit tahun di nomor jurnal: 4 (PENJ.2026.01.001) atau 2 (PENJ.26.01.001);
   // berlaku untuk semua jenis data dan diingat di browser
   yearDigits: 4,
@@ -889,14 +902,20 @@ function esc(v) {
 const unesc = (s) =>
   s.replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
 
+// Pengaturan disimpan per perusahaan: perusahaan pertama (id "") memakai nama
+// kunci lama, perusahaan lain diberi awalan "p.<id>.". Kunci berikut dipakai bersama.
+const SHARED_KEYS = ["lastMode", "seenHelp", "profiles", "profile", "lastBackup"];
+const profilePrefix = (id) => STORAGE_PREFIX + (id ? `p.${id}.` : "");
+const storageKey = (key) => (SHARED_KEYS.includes(key) ? STORAGE_PREFIX : profilePrefix(state.profile)) + key;
+
 function store(key, value) {
   try {
-    localStorage.setItem(STORAGE_PREFIX + key, JSON.stringify(value));
+    localStorage.setItem(storageKey(key), JSON.stringify(value));
   } catch (_) {}
 }
 function load(key, fallback) {
   try {
-    const v = localStorage.getItem(STORAGE_PREFIX + key);
+    const v = localStorage.getItem(storageKey(key));
     return v === null ? fallback : JSON.parse(v);
   } catch (_) {
     return fallback;
@@ -1018,11 +1037,15 @@ function applyRowFilters() {
       else if (first) r.sameNo = `Nomor sama dgn ${rowLabel(first, r)}`;
     }
     const skipDup = !r.outside && !!r.dupReason && state.skipDup;
-    r.valid = r.baseValid && !r.outside && !skipDup;
+    r.selectable = r.baseValid && !r.outside && !skipDup;
+    r.off = r.selectable && state.unchecked.has(rowId(r));
+    r.valid = r.selectable && !r.off;
     r.retur = r.baseRetur && r.valid;
-    r.reasons = r.outside ? [OUTSIDE_REASON] : skipDup ? [r.dupReason] : r.baseReasons;
+    r.reasons = r.outside ? [OUTSIDE_REASON] : skipDup ? [r.dupReason] : r.off ? ["Tidak dicentang"] : r.baseReasons;
   }
 }
+
+const rowId = (r) => `${r.sheet ?? ""}|${r.rowNum}`;
 
 const rowLabel = (r, from) => `baris ${r.rowNum}${r.sheet !== from.sheet ? ` sheet ${r.sheet}` : ""}`;
 
@@ -1169,7 +1192,10 @@ function setMode(id) {
   state.mode = mode;
   // Jenis data lain biasanya ada di sheet lain: kembali ke pilihan otomatis
   if (changed) state.sheetChoice = "";
-  if (changed) state.skipDup = true;
+  if (changed) {
+    state.skipDup = true;
+    resetTable();
+  }
   store("lastMode", mode.id);
 
   el.modeGrid.querySelectorAll("[data-mode]").forEach((c) => {
@@ -1813,12 +1839,21 @@ function loadSheets() {
   resetPeriods();
   state.filter = "all";
   state.skipDup = true;
+  resetTable();
   hideResult();
   processRows();
   if (state.autoPeriod) announcePeriods();
   else autoDetectPeriod();
   updateAll();
   promptRetur();
+}
+
+// Kembalikan centang baris & pencarian ke awal (file, sheet, atau jenis data baru)
+function resetTable() {
+  state.unchecked.clear();
+  state.search = "";
+  state.showAll = false;
+  el.rowSearch.value = "";
 }
 
 function processRows() {
@@ -1920,16 +1955,22 @@ function renderFile(jvs = jvNumbers(periodGroups())) {
   });
 
   // Tabel
-  const rows = [];
-  state.records.forEach((r, i) => {
-    const jv = jvs[i];
-    if (state.filter === "valid" && !r.valid) return;
-    if (state.filter === "skip" && r.valid) return;
-    if (state.filter === "retur" && !r.retur) return;
-    if (rows.length >= 1000) return;
-    rows.push(`
+  const shown = visibleRows(jvs);
+  const selectable = shown.filter(({ r }) => r.selectable);
+  const picked = selectable.filter(({ r }) => !r.off).length;
+  el.pickAll.disabled = !selectable.length;
+  el.pickAll.checked = !!picked && picked === selectable.length;
+  el.pickAll.indeterminate = !!picked && picked < selectable.length;
+  const limited = state.showAll ? shown : shown.slice(0, ROW_LIMIT);
+  el.rowCount.textContent = state.search
+    ? `${shown.length} baris cocok`
+    : limited.length < shown.length ? `Menampilkan ${limited.length} dari ${shown.length} baris` : "";
+  el.showAll.classList.toggle("hidden", limited.length === shown.length);
+  el.showAll.textContent = `Tampilkan semua (${shown.length} baris)`;
+  const rows = limited.map(({ r, jv }) => `
       <tr class="${r.valid ? "" : "skip"}">
-        <td class="muted">${r.rowNum}</td>
+        <td class="muted pick"><input type="checkbox" data-row="${esc(rowId(r))}" aria-label="Proses baris ${r.rowNum}"
+          ${r.valid ? "checked" : ""} ${r.selectable ? "" : "disabled"} /><span>${r.rowNum}</span></td>
         <td class="inv">${esc(r.invoiceNo ?? "–")}<div class="npwp">${
           r.tag ? `<span class="code-tag" title="Sheet ${esc(r.sheet)}">${esc(r.tag)}</span> ` : ""
         }${r.retur ? `<span class="code-tag retur">Retur</span> ` : ""}${
@@ -1955,12 +1996,170 @@ function renderFile(jvs = jvNumbers(periodGroups())) {
             : `<span class="badge skip">${icon("i-alert")}Dilewati</span><div class="reason">${esc(r.reasons.join(", "))}</div>`
         }</td>
       </tr>`);
-  });
   el.previewBody.innerHTML =
     rows.join("") ||
     `<tr class="empty-row"><td colspan="7">${
-      state.records.length ? "Tidak ada baris untuk filter ini." : "File tidak berisi data."
+      state.records.length ? state.search ? "Tidak ada baris yang cocok dengan pencarian." : "Tidak ada baris untuk filter ini." : "File tidak berisi data."
     }</td></tr>`;
+  renderRecap();
+}
+
+// Baris tabel sesuai filter & pencarian (nomor, nama, NPWP, nomor jurnal):
+// [{ r, jv }]. Spasi & tanda baca diabaikan, jadi 040.026-00… = 04002600….
+const ROW_LIMIT = 300;
+function visibleRows(jvs) {
+  const q = normKey(state.search);
+  const out = [];
+  state.records.forEach((r, i) => {
+    if (state.filter === "valid" && !r.valid) return;
+    if (state.filter === "skip" && r.valid) return;
+    if (state.filter === "retur" && !r.retur) return;
+    if (q && ![r.invoiceNo, r.name, r.npwp, jvs[i]].some((v) => normKey(v ?? "").includes(q))) return;
+    out.push({ r, jv: jvs[i] });
+  });
+  return out;
+}
+
+// Centang/hapus centang beberapa baris sekaligus
+function pickRows(ids, on) {
+  for (const id of ids) {
+    if (on) state.unchecked.delete(id);
+    else state.unchecked.add(id);
+  }
+  hideResult();
+  refilterRows();
+}
+
+// =================================================================
+// REKAP PER MASA & PER AKUN
+// =================================================================
+const round2 = (n) => Math.round(n * 100) / 100;
+
+// Total per akun dihitung dari jurnal yang sama dengan isi file XML, jadi akun
+// retur, akun supplier, dan PPN yang tidak diakui sudah ikut diperhitungkan.
+function recapData() {
+  const groups = periodGroups();
+  const jvs = jvNumbers(groups);
+  const mode = state.mode;
+  const periods = groups.map((g) => ({ key: g.key, count: 0, returs: 0, dpp: 0, ppn: 0, ignored: 0, total: 0 }));
+  const byKey = new Map(periods.map((x) => [x.key, x]));
+  for (const r of state.records) {
+    if (!r.valid) continue;
+    const x = byKey.get(state.autoPeriod ? r.period : groups[0].key);
+    x.count++;
+    if (r.retur) x.returs++;
+    x.dpp = round2(x.dpp + r.dpp);
+    x.ppn = round2(x.ppn + r.ppn);
+    x.ignored = round2(x.ignored + (r.ppnIgnored || 0));
+    x.total = round2(x.total + r.total);
+  }
+
+  // Akun yang belum diisi memakai namanya sebagai pengganti nomor
+  const values = accountValues();
+  const names = new Map();
+  const addName = (no, name) => names.set(no, (names.get(no) || new Set()).add(name));
+  for (const a of [...mode.accounts, mode.returAccount].filter(Boolean)) {
+    if (a.disabled) continue;
+    values[a.key] = values[a.key] || `(${a.label} belum diisi)`;
+    addName(values[a.key], a.label.replace(/^Akun /, ""));
+  }
+  if (mode.supplierAccounts) {
+    for (const sup of state.suppliers) if (sup.account.trim()) addName(sup.account.trim(), sup.note.trim() || "Akun supplier");
+  }
+  const accounts = new Map();
+  const line = /<GLACCOUNT>([\s\S]*?)<\/GLACCOUNT>\s*<GLAMOUNT>([\s\S]*?)<\/GLAMOUNT>/g;
+  for (const m of buildXml(mode, state.records, values, jvs).matchAll(line)) {
+    const no = unesc(m[1]);
+    const amount = Number(m[2]);
+    if (!accounts.has(no)) accounts.set(no, { no, name: [...(names.get(no) || [])].join(", "), debit: 0, credit: 0 });
+    const a = accounts.get(no);
+    if (amount > 0) a.debit = round2(a.debit + amount);
+    else a.credit = round2(a.credit - amount);
+  }
+  const list = [...accounts.values()].sort((a, b) => a.no.localeCompare(b.no, "id", { numeric: true }));
+  const sum = (rows, k) => round2(rows.reduce((t, x) => t + x[k], 0));
+  return { periods, accounts: list, debit: sum(list, "debit"), credit: sum(list, "credit"), sum, jvs };
+}
+
+function renderRecap() {
+  const any = state.records.some((r) => r.valid);
+  el.recap.classList.toggle("hidden", !any);
+  if (!any || !el.recap.open) return;
+  const d = recapData();
+  const labels = labelsOf(state.mode);
+  const num = (n) => `<td class="num">${fmtNum(n)}</td>`;
+  const ignored = d.sum(d.periods, "ignored");
+  el.recapBody.innerHTML = `
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>Masa</th><th class="num">Jumlah</th><th class="num">${esc(labels.base)}</th>
+        <th class="num">${esc(labels.tax)}</th><th class="num">${esc(labels.total)}</th></tr></thead>
+      <tbody>${d.periods
+        .map((x) => `<tr><td>${esc(periodLabel(x.key))}</td><td class="num">${x.count}${
+          x.returs ? ` <span class="muted">(${x.returs} retur)</span>` : ""
+        }</td>${num(x.dpp)}${num(x.ppn)}${num(x.total)}</tr>`)
+        .join("")}</tbody>
+      <tfoot><tr><td>Total</td><td class="num">${d.sum(d.periods, "count")}</td>${num(d.sum(d.periods, "dpp"))}${num(
+        d.sum(d.periods, "ppn")
+      )}${num(d.sum(d.periods, "total"))}</tr></tfoot>
+    </table></div>
+    ${ignored ? `<p class="muted small">PPN yang tidak dihitung (kode ${esc(state.mode.ppnIgnoredCodes.join("/"))}): ${fmtNum(ignored)}</p>` : ""}
+    <div class="table-wrap"><table class="data-table">
+      <thead><tr><th>Akun</th><th>Nama</th><th class="num">Debit</th><th class="num">Kredit</th></tr></thead>
+      <tbody>${d.accounts
+        .map((a) => `<tr><td>${esc(a.no)}</td><td>${esc(a.name)}</td>${num(a.debit)}${num(a.credit)}</tr>`)
+        .join("")}</tbody>
+      <tfoot><tr><td>Total</td><td>${d.debit === d.credit ? "Seimbang" : "TIDAK seimbang"}</td>${num(d.debit)}${num(d.credit)}</tr></tfoot>
+    </table></div>`;
+}
+
+function exportRecap() {
+  if (typeof XLSX === "undefined") {
+    toast("Pembuat Excel gagal dimuat. Periksa koneksi internet lalu muat ulang halaman.", "error");
+    return;
+  }
+  const d = recapData();
+  const labels = labelsOf(state.mode);
+  const text = (v) => (v === undefined || v === null ? "" : String(v));
+  const date = (r) => (/^\d{4}-\d{2}-\d{2}$/.test(r.date) ? displayDate(r.date) : text(r.date));
+  const amount = (n) => (isNaN(n) ? "" : n);
+  const book = XLSX.utils.book_new();
+  const add = (name, rows, widths) => {
+    const sheet = XLSX.utils.aoa_to_sheet(rows);
+    for (const cell of Object.values(sheet)) if (cell && cell.t === "n") cell.z = "#,##0.##";
+    sheet["!cols"] = widths.map((wch) => ({ wch }));
+    XLSX.utils.book_append_sheet(book, sheet, name);
+  };
+  add("Info", [
+    ["Perusahaan", activeProfile().name],
+    ["Jenis data", state.mode.title],
+    ["File sumber", state.file.name],
+    ["Dibuat", new Date().toLocaleString("id-ID")],
+  ], [16, 60]);
+  add("Per Masa", [
+    ["Masa", "Jumlah", "Retur", labels.base, labels.tax, `${labels.tax} tidak dihitung`, labels.total],
+    ...d.periods.map((x) => [periodLabel(x.key), x.count, x.returs, x.dpp, x.ppn, x.ignored, x.total]),
+    ["TOTAL", ...["count", "returs", "dpp", "ppn", "ignored", "total"].map((k) => d.sum(d.periods, k))],
+  ], [18, 10, 8, 18, 18, 20, 18]);
+  add("Per Akun", [
+    ["Akun", "Nama", "Debit", "Kredit"],
+    ...d.accounts.map((a) => [a.no, a.name, a.debit, a.credit]),
+    ["TOTAL", "", d.debit, d.credit],
+  ], [16, 36, 18, 18]);
+  const docLabel = `No. ${labels.doc}`;
+  add("Faktur", [
+    ["No. Jurnal", docLabel, "Tanggal", state.mode.party, "NPWP/NIK", labels.base, labels.tax, labels.total, "Baris Excel"],
+    ...state.records.flatMap((r, i) =>
+      r.valid ? [[d.jvs[i], text(r.invoiceNo), date(r), text(r.name), text(r.npwp), r.dpp, r.ppn, r.total, r.rowNum]] : []
+    ),
+  ], [20, 22, 12, 36, 20, 16, 16, 16, 11]);
+  add("Dilewati", [
+    ["Baris Excel", docLabel, "Tanggal", state.mode.party, labels.base, labels.tax, "Alasan"],
+    ...state.records.flatMap((r) =>
+      r.valid ? [] : [[r.rowNum, text(r.invoiceNo), date(r), text(r.name), amount(r.dpp), amount(r.ppn), r.reasons.join(", ")]]
+    ),
+  ], [11, 22, 12, 36, 16, 16, 50]);
+  const keys = d.periods.map((x) => x.key);
+  XLSX.writeFile(book, `rekap_${state.mode.category}_${[...new Set([keys[0], keys[keys.length - 1]])].join("-")}.xlsx`);
 }
 
 // Centang status faktur & "Lewati faktur yang sudah dijurnal" di atas tabel.
@@ -2027,6 +2226,13 @@ function renderFormatWarning(validCount) {
       <strong>Tidak ada ${nounOf(state.mode)} baru.</strong>
       Semua ${nounOf(state.mode)} pada pilihan ini sudah pernah dijurnal. Untuk membuat jurnalnya lagi, hapus centang
       "Lewati" di atas atau hapus file lamanya dari Riwayat.</div>`;
+    el.formatWarning.classList.remove("hidden");
+    return;
+  }
+  if (state.records.some((r) => r.off || r.outside)) {
+    el.formatWarning.innerHTML = `${icon("i-alert")}<div class="notice-body">
+      <strong>Tidak ada ${nounOf(state.mode)} yang dicentang.</strong>
+      Centang minimal satu ${nounOf(state.mode)} di tabel, atau satu masa pajak di langkah 2.</div>`;
     el.formatWarning.classList.remove("hidden");
     return;
   }
@@ -2221,6 +2427,7 @@ function hideResult() {
 // =================================================================
 // RIWAYAT (disimpan di browser ini dengan IndexedDB)
 // =================================================================
+const isMine = (item) => (item.profile || "") === state.profile;
 const historyDb = (() => {
   let opening = null;
   function open() {
@@ -2250,23 +2457,31 @@ const historyDb = (() => {
   }
   return {
     add: (item) => run("readwrite", (s) => s.add(item)),
-    list: (category) => run("readonly", (s) => s.index("category").getAll(category)),
-    all: () => run("readonly", (s) => s.getAll()),
+    // `raw` & `replaceAll` untuk semua perusahaan (cadangan); sisanya hanya
+    // untuk perusahaan aktif. Riwayat perusahaan pertama tidak punya `profile`.
+    raw: () => run("readonly", (s) => s.getAll()),
+    all: async () => (await run("readonly", (s) => s.getAll())).filter(isMine),
+    list: async (category) =>
+      (await run("readonly", (s) => s.index("category").getAll(category))).filter(isMine),
     get: (id) => run("readonly", (s) => s.get(id)),
     remove: (id) => run("readwrite", (s) => s.delete(id)),
-    // Tanpa `category`: hitung/hapus riwayat semua jenis data
-    count: (category) =>
-      run("readonly", (s) => (category === undefined ? s.count() : s.index("category").count(category))),
-    removeAll: (category) =>
+    // Tanpa `category`: riwayat semua jenis data
+    removeAll: (category, profile = state.profile) =>
       run("readwrite", (s) => {
-        if (category === undefined) return s.clear();
-        const req = s.index("category").openKeyCursor(category);
+        const req = s.openCursor();
         req.onsuccess = () => {
           const cursor = req.result;
           if (!cursor) return;
-          s.delete(cursor.primaryKey);
+          const item = cursor.value;
+          if ((item.profile || "") === profile && (category === undefined || item.category === category)) cursor.delete();
           cursor.continue();
         };
+        return req;
+      }),
+    replaceAll: (items) =>
+      run("readwrite", (s) => {
+        const req = s.clear();
+        items.forEach((item) => s.add(item));
         return req;
       }),
   };
@@ -2286,6 +2501,7 @@ async function saveToHistory(filename, content, docs) {
   if (!state.storageOk) return;
   try {
     await historyDb.add({
+      profile: state.profile,
       category: state.mode.category,
       filename,
       xml_content: content,
@@ -2353,18 +2569,22 @@ function renderHistory(data) {
   }
 }
 
+function downloadText(filename, content, type) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 100);
+}
+
 async function downloadFromHistory(id, filename) {
   try {
     const item = await historyDb.get(id);
     if (!item) throw new Error("File tidak ditemukan");
-    const url = URL.createObjectURL(new Blob([item.xml_content], { type: "application/xml" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 100);
+    downloadText(filename, item.xml_content, "application/xml");
   } catch (err) {
     toast("Gagal mengunduh file: " + err.message, "error");
   }
@@ -2393,7 +2613,9 @@ async function deleteHistory(id, title, when) {
 async function deleteAllHistory() {
   const category = state.mode.category;
   try {
-    const [own, all] = await Promise.all([historyDb.count(category), historyDb.count()]);
+    const items = await historyDb.all();
+    const all = items.length;
+    const own = items.filter((x) => x.category === category).length;
     const others = all - own;
     const ok = await confirmDialog(
       "Hapus semua riwayat?",
@@ -2412,6 +2634,210 @@ async function deleteAllHistory() {
   } catch (_) {
     toast("Gagal menghapus riwayat.", "error");
   }
+}
+
+// =================================================================
+// PERUSAHAAN (PROFIL) & CADANGAN
+// Nomor akun, daftar supplier, status, nomor urut terakhir, dan riwayat
+// terpisah per perusahaan. Ganti perusahaan = halaman dimuat ulang, supaya
+// file dan data perusahaan lama tidak ada yang tertinggal di layar.
+// =================================================================
+const PROFILE_ID = /^[a-z0-9]{0,20}$/;
+
+function cleanProfiles(list) {
+  const out = (Array.isArray(list) ? list : [])
+    .filter((x) => x && PROFILE_ID.test(x.id) && typeof x.name === "string" && x.name.trim())
+    .map((x) => ({ id: x.id, name: x.name.trim() }));
+  if (!out.some((x) => x.id === "")) out.unshift({ id: "", name: "Perusahaan utama" });
+  return out;
+}
+const profiles = () => cleanProfiles(load("profiles", []));
+const activeProfile = () => profiles().find((x) => x.id === state.profile) || profiles()[0];
+
+// Muat ulang halaman; `message` ditampilkan setelahnya
+function reloadWith(message) {
+  try {
+    sessionStorage.setItem(STORAGE_PREFIX + "flash", message);
+  } catch (_) {}
+  location.reload();
+}
+
+function useProfile(id) {
+  const name = profiles().find((x) => x.id === id).name;
+  store("profile", id);
+  reloadWith(`Perusahaan aktif: ${name}.`);
+}
+
+function profileKeys(id) {
+  const keys = Object.keys(localStorage).filter((k) => k.startsWith(STORAGE_PREFIX));
+  if (id) return keys.filter((k) => k.startsWith(profilePrefix(id)));
+  return keys.filter((k) => !k.startsWith(STORAGE_PREFIX + "p.") && !SHARED_KEYS.includes(k.slice(STORAGE_PREFIX.length)));
+}
+
+function addProfile(name, copy) {
+  const id = Date.now().toString(36);
+  store("profiles", [...profiles(), { id, name }]);
+  if (!profiles().some((x) => x.id === id)) {
+    toast("Browser tidak mengizinkan penyimpanan, jadi perusahaan baru tidak bisa dibuat.", "error");
+    return;
+  }
+  // Nomor urut terakhir (lastIndex) sengaja tidak ikut disalin
+  if (copy) {
+    const from = profilePrefix(state.profile);
+    for (const k of profileKeys(state.profile)) {
+      const key = k.slice(from.length);
+      if (!key.startsWith("lastIndex.")) localStorage.setItem(profilePrefix(id) + key, localStorage.getItem(k));
+    }
+  }
+  useProfile(id);
+}
+
+async function removeProfile(id) {
+  const { name } = profiles().find((x) => x.id === id);
+  const ok = await confirmDialog(
+    "Hapus perusahaan?",
+    `Nomor akun, daftar supplier, dan semua riwayat ${name} akan dihapus permanen dari browser ini. ` +
+      "Unduh cadangan dulu jika masih mungkin diperlukan."
+  );
+  if (!ok) return;
+  try {
+    await historyDb.removeAll(undefined, id);
+    profileKeys(id).forEach((k) => localStorage.removeItem(k));
+    store("profiles", profiles().filter((x) => x.id !== id));
+    if (id === state.profile) return useProfile("");
+    renderDataDialog();
+    toast(`${name} dihapus.`, "success");
+  } catch (err) {
+    console.error("Gagal menghapus perusahaan:", err);
+    toast("Gagal menghapus perusahaan.", "error");
+  }
+}
+
+function renderProfile() {
+  const list = profiles();
+  $("profileLabel").textContent = activeProfile().name;
+  $("profileSide").textContent = activeProfile().name;
+  $("profileSide").classList.toggle("hidden", list.length < 2);
+}
+
+function renderDataDialog() {
+  renderProfile();
+  $("profileList").innerHTML = profiles()
+    .map((x) => {
+      const active = x.id === state.profile;
+      return `<li>
+        <input type="text" value="${esc(x.name)}" data-rename="${x.id}" aria-label="Nama perusahaan" autocomplete="off" />
+        ${active ? `<span class="badge ok">${icon("i-check")}Aktif</span>` : `<button type="button" class="btn btn-ghost btn-sm" data-use="${x.id}">Pakai</button>`}
+        ${x.id ? `<button type="button" class="icon-btn danger" data-remove="${x.id}" title="Hapus perusahaan">${icon("i-trash")}</button>` : `<span class="icon-gap"></span>`}
+      </li>`;
+    })
+    .join("");
+  const last = load("lastBackup", null);
+  $("lastBackup").textContent = last
+    ? `Terakhir diunduh ${new Date(last).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}.`
+    : "Belum pernah diunduh dari browser ini.";
+}
+
+async function downloadBackup() {
+  try {
+    const settings = {};
+    for (const k of Object.keys(localStorage)) {
+      if (k.startsWith(STORAGE_PREFIX)) settings[k.slice(STORAGE_PREFIX.length)] = JSON.parse(localStorage.getItem(k));
+    }
+    const now = new Date();
+    const data = { app: "konverter-faktur", version: 1, created_at: now.toISOString(), settings, history: await historyDb.raw() };
+    const p2 = (n) => String(n).padStart(2, "0");
+    const day = `${now.getFullYear()}-${p2(now.getMonth() + 1)}-${p2(now.getDate())}`;
+    downloadText(`cadangan-konverter-faktur-${day}.json`, JSON.stringify(data), "application/json");
+    store("lastBackup", now.toISOString());
+    renderDataDialog();
+  } catch (err) {
+    console.error("Gagal membuat cadangan:", err);
+    toast("Gagal membuat cadangan: " + err.message, "error");
+  }
+}
+
+// Periksa seluruh isi file sebelum ada data yang diganti; melempar error jika cacat
+function parseBackup(text) {
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (_) {
+    throw new Error("isi file rusak atau bukan file cadangan");
+  }
+  const plain = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+  if (!plain(data) || data.app !== "konverter-faktur" || !plain(data.settings) || !Array.isArray(data.history)) {
+    throw new Error("bukan file cadangan dari aplikasi ini");
+  }
+  if (data.version !== 1) throw new Error("cadangan dibuat oleh versi aplikasi yang lebih baru; muat ulang halaman ini");
+  const isText = (v) => typeof v === "string";
+  const history = data.history.map((x) => {
+    const ok =
+      plain(x) && MODES.some((m) => m.category === x.category) && isText(x.filename) && isText(x.xml_content) &&
+      !isNaN(Date.parse(x.created_at)) && PROFILE_ID.test(x.profile ?? "") &&
+      (x.docs === undefined || (Array.isArray(x.docs) && x.docs.every((d) => Array.isArray(d) && d.length === 2 && d.every(isText))));
+    if (!ok) throw new Error("ada riwayat yang tidak lengkap");
+    const item = {
+      profile: x.profile ?? "", category: x.category, filename: x.filename,
+      xml_content: x.xml_content, created_at: x.created_at,
+    };
+    if (x.docs) item.docs = x.docs;
+    return item;
+  });
+  return { settings: data.settings, history, created_at: data.created_at };
+}
+
+async function restoreBackup(file) {
+  if (!file) return;
+  try {
+    const backup = parseBackup(await file.text());
+    const names = cleanProfiles(backup.settings.profiles).map((x) => x.name).join(", ");
+    const made = new Date(backup.created_at);
+    const ok = await confirmDialog(
+      "Pulihkan cadangan?",
+      `Cadangan ${isNaN(made) ? "" : made.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })} berisi ` +
+        `${backup.history.length} file riwayat untuk: ${names}. SEMUA nomor akun, daftar supplier, dan riwayat ` +
+        "yang ada di browser ini akan diganti dengan isi cadangan.",
+      "Ganti dengan cadangan"
+    );
+    if (!ok) return;
+    await historyDb.replaceAll(backup.history);
+    Object.keys(localStorage).filter((k) => k.startsWith(STORAGE_PREFIX)).forEach((k) => localStorage.removeItem(k));
+    for (const [k, v] of Object.entries(backup.settings)) localStorage.setItem(STORAGE_PREFIX + k, JSON.stringify(v));
+    reloadWith("Cadangan berhasil dipulihkan.");
+  } catch (err) {
+    console.error("Gagal memulihkan cadangan:", err);
+    toast("Cadangan tidak dapat dipulihkan: " + err.message, "error");
+  } finally {
+    $("restoreFile").value = "";
+  }
+}
+
+function bindDataDialog() {
+  $("dataButton").addEventListener("click", () => {
+    renderDataDialog();
+    $("dataDialog").showModal();
+  });
+  $("profileList").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-use], [data-remove]");
+    if (!b) return;
+    if (b.dataset.use !== undefined) useProfile(b.dataset.use);
+    else removeProfile(b.dataset.remove);
+  });
+  $("profileList").addEventListener("change", (e) => {
+    const id = e.target.dataset.rename;
+    if (id === undefined) return;
+    const name = e.target.value.trim();
+    if (name) store("profiles", profiles().map((x) => (x.id === id ? { id, name } : x)));
+    renderDataDialog();
+  });
+  $("profileForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const name = $("profileName").value.trim();
+    if (name) addProfile(name, $("profileCopy").checked);
+  });
+  $("backupButton").addEventListener("click", downloadBackup);
+  $("restoreFile").addEventListener("change", () => restoreBackup($("restoreFile").files[0]));
 }
 
 // =================================================================
@@ -2473,6 +2899,29 @@ function bindEvents() {
     state.filter = b.dataset.filter;
     renderFile();
   });
+  el.rowSearch.addEventListener("input", () => {
+    state.search = el.rowSearch.value;
+    renderFile();
+  });
+  el.showAll.addEventListener("click", () => {
+    state.showAll = true;
+    renderFile();
+  });
+  el.previewBody.addEventListener("change", (e) => {
+    const id = e.target.dataset.row;
+    if (id === undefined) return;
+    pickRows([id], e.target.checked);
+    // Tabel disusun ulang: kembalikan fokus agar bisa lanjut dengan keyboard
+    [...el.previewBody.querySelectorAll("[data-row]")].find((b) => b.dataset.row === id)?.focus({ preventScroll: true });
+  });
+  // Berlaku untuk semua baris hasil filter/pencarian, termasuk yang belum ditampilkan
+  el.pickAll.addEventListener("change", () => {
+    const rows = visibleRows(jvNumbers(periodGroups())).filter(({ r }) => r.selectable);
+    pickRows(rows.map(({ r }) => rowId(r)), el.pickAll.checked);
+  });
+  el.recap.addEventListener("toggle", renderRecap);
+  $("exportRecap").addEventListener("click", exportRecap);
+  bindDataDialog();
   el.formatWarning.addEventListener("click", (e) => {
     const b = e.target.closest("[data-switch]");
     if (b) location.hash = b.dataset.switch;
@@ -2508,6 +2957,8 @@ function bindEvents() {
 // =================================================================
 // MULAI
 // =================================================================
+state.profile = profiles().some((x) => x.id === load("profile", "")) ? load("profile", "") : "";
+renderProfile();
 renderModes();
 renderPeriod();
 loadSuppliers();
@@ -2520,3 +2971,8 @@ if (!load("seenHelp", false)) {
   store("seenHelp", true);
   $("helpDialog").showModal();
 }
+try {
+  const flash = sessionStorage.getItem(STORAGE_PREFIX + "flash");
+  sessionStorage.removeItem(STORAGE_PREFIX + "flash");
+  if (flash) toast(flash, "success");
+} catch (_) {}

@@ -46,6 +46,9 @@
           <span id="serverStatus" class="status-pill" title="Status penyimpanan riwayat">
             <span class="dot"></span><span class="label">Memeriksa…</span>
           </span>
+          <button class="btn btn-ghost" id="dataButton" type="button" title="Ganti perusahaan, cadangkan & pulihkan data">
+            <svg class="icon"><use href="#i-users" /></svg><span id="profileLabel"></span>
+          </button>
           <button class="btn btn-ghost" id="helpButton" type="button">
             <svg class="icon"><use href="#i-help" /></svg><span>Cara Pakai</span>
           </button>
@@ -233,12 +236,14 @@
                 <button type="button" data-filter="skip">Dilewati</button>
                 <button type="button" data-filter="retur" class="hidden">Retur</button>
               </div>
+              <input type="search" id="rowSearch" placeholder="Cari nomor, nama, atau NPWP" aria-label="Cari di tabel"
+                autocomplete="off" spellcheck="false" />
             </div>
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>#</th>
+                    <th class="pick"><input type="checkbox" id="pickAll" title="Centang semua baris di daftar ini" aria-label="Centang semua baris di daftar ini" /></th>
                     <th id="docHeader">Faktur</th>
                     <th id="partyHeader">Nama</th>
                     <th class="num hide-sm" id="baseHeader">DPP</th>
@@ -250,6 +255,17 @@
                 <tbody id="previewBody"></tbody>
               </table>
             </div>
+            <div class="table-foot">
+              <span class="muted small" id="rowCount"></span>
+              <button type="button" class="btn btn-ghost btn-sm hidden" id="showAll"></button>
+            </div>
+            <details class="recap" id="recap">
+              <summary>Rekap per masa &amp; per akun</summary>
+              <div id="recapBody"></div>
+              <button type="button" class="btn btn-ghost btn-sm" id="exportRecap">
+                <svg class="icon"><use href="#i-download" /></svg><span>Unduh rekap Excel</span>
+              </button>
+            </details>
           </div>
         </article>
       </section>
@@ -258,6 +274,7 @@
       <aside class="side">
         <div class="card">
           <h3 class="side-title">Ringkasan</h3>
+          <div class="muted small profile-side hidden" id="profileSide"></div>
           <div class="side-mode" id="sideMode"></div>
           <ul class="checklist" id="checklist"></ul>
           <button class="btn btn-primary btn-block btn-lg" id="convertButton" type="button" disabled>
@@ -313,6 +330,44 @@
       Riwayat hanya tersimpan di browser ini — akan hilang jika data browser dibersihkan.
     </footer>
 
+    <!-- Dialog perusahaan & cadangan -->
+    <dialog class="modal" id="dataDialog">
+      <div class="modal-head">
+        <h2>Perusahaan &amp; Cadangan</h2>
+        <button class="icon-btn" type="button" data-close aria-label="Tutup">
+          <svg class="icon"><use href="#i-x" /></svg>
+        </button>
+      </div>
+      <div class="modal-body data-dialog">
+        <p class="muted small">
+          Nomor akun, daftar supplier, nomor urut, dan riwayat disimpan terpisah untuk tiap perusahaan.
+          File yang sedang dibuka ditutup saat berganti perusahaan.
+        </p>
+        <ul class="profile-list" id="profileList"></ul>
+        <form class="profile-form" id="profileForm">
+          <input type="text" id="profileName" placeholder="Nama perusahaan baru" aria-label="Nama perusahaan baru"
+            required autocomplete="off" />
+          <button type="submit" class="btn btn-primary btn-sm" id="profileAdd">Tambah</button>
+          <label class="check"><input type="checkbox" id="profileCopy" /><span>Salin nomor akun &amp; daftar supplier dari perusahaan aktif</span></label>
+        </form>
+        <h3>Cadangan data</h3>
+        <p class="muted small">
+          Satu file berisi pengaturan dan riwayat <strong>semua perusahaan</strong>, untuk pindah komputer atau berjaga-jaga jika
+          data browser terhapus. File ini memuat data faktur Anda dan tidak dikunci, jadi simpan di tempat yang aman.
+        </p>
+        <div class="backup-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="backupButton">
+            <svg class="icon"><use href="#i-download" /></svg><span>Unduh cadangan</span>
+          </button>
+          <label class="btn btn-ghost btn-sm" for="restoreFile">
+            <svg class="icon"><use href="#i-upload" /></svg><span>Pulihkan dari file</span>
+          </label>
+          <input type="file" id="restoreFile" accept=".json,application/json" class="visually-hidden" />
+          <span class="muted small" id="lastBackup"></span>
+        </div>
+      </div>
+    </dialog>
+
     <!-- Dialog bantuan -->
     <dialog class="modal" id="helpDialog">
       <div class="modal-head">
@@ -343,7 +398,8 @@
           </li>
           <li>
             <strong>Unggah file Excel</strong> dari DJP/Coretax. Periksa tabel pratinjau: baris berstatus
-            <em>Dilewati</em> tidak akan masuk ke jurnal beserta alasannya.
+            <em>Dilewati</em> tidak akan masuk ke jurnal beserta alasannya. Hapus centang faktur yang tidak ingin
+            dijurnal, lalu cocokkan totalnya di <em>Rekap per masa &amp; per akun</em>.
           </li>
           <li>
             <strong>Klik "Buat File XML"</strong>, unduh filenya, lalu impor ke Accurate 5.
