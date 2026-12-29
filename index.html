@@ -216,6 +216,15 @@
 
           <div id="previewArea" class="hidden">
             <div class="stats" id="stats"></div>
+            <div class="row-options">
+              <div class="status-filter hidden" id="statusFilter" role="group" aria-label="Status faktur yang diproses">
+                <span class="muted small">Status faktur yang diproses</span>
+                <label class="check"><input type="checkbox" data-status="APPROVED" /><span>APPROVED <span class="count"></span></span></label>
+                <label class="check"><input type="checkbox" data-status="CREDITED" /><span>CREDITED <span class="count"></span></span></label>
+                <label class="check"><input type="checkbox" data-status="UNCREDITED" /><span>UNCREDITED <span class="count"></span></span></label>
+              </div>
+              <label class="check hidden" id="dupOption"><input type="checkbox" id="skipDup" checked /><span id="dupLabel"></span></label>
+            </div>
             <div class="notice warn hidden" id="formatWarning"></div>
             <div class="table-toolbar">
               <div class="segmented" role="tablist" id="rowFilter">

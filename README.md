@@ -16,7 +16,7 @@ Jenis data yang didukung:
 | Masukan B3 | Pembelian, PPN tidak dikreditkan | `PEMB.NON.YYYY.MM.001` |
 | PPh 21 Gaji Karyawan | Biaya gaji, hutang gaji & hutang PPh 21 (lampiran SPT Masa PPh 21) | `GAJI.YYYY.MM.001` |
 
-`YYYY.MM` diambil otomatis dari kolom **Masa Pajak** di Excel (mis. `Januari 2026` → `2026.01`), nomor urut
+`YYYY.MM` diambil otomatis dari kolom **Masa Pajak** (atau **Masa**) di Excel (mis. `Januari 2026` → `2026.01`), nomor urut
 (`001`) diisi pengguna. Jika satu file berisi beberapa masa pajak, nomor urut dihitung terpisah per masa pajak.
 Setiap masa pajak di file tampil sebagai daftar centang di langkah 2: hanya masa pajak yang dicentang yang
 dikonversi, baris lainnya ditandai *Dilewati: di luar masa pajak yang dipilih*. Bawaannya semua dicentang.
@@ -35,9 +35,30 @@ Format daftar faktur Keluaran/Masukan juga didukung:
 `Nomor Faktur`, `Tanggal Faktur`, `NPWP Pembeli`/`NPWP Penjual`, `Nama Pembeli`/`Nama Penjual`,
 `Kode Transaksi`, `Harga Jual / Penggantian`, `DPP Nilai Lain`, `PPN`, `PPnBM`, `Status`, `Referensi`
 (Masukan: ditambah `Status Pengkreditan` dan `Masa Pengkreditan`). DPP jurnal diambil dari
-`Harga Jual / Penggantian`; kolom `DPP Nilai Lain`, `PPnBM`, `Status`, `Referensi`, `Status Pengkreditan`,
-dan `Masa Pengkreditan` tidak dipakai. Format ini tidak punya kolom Masa Pajak, jadi bulan & tahun jurnal
+`Harga Jual / Penggantian`; kolom `DPP Nilai Lain`, `PPnBM`, `Referensi`, `Status Pengkreditan`,
+dan `Masa Pengkreditan` tidak dipakai. Jika file tidak punya kolom `Masa Pajak`/`Masa`, bulan & tahun jurnal
 dipilih manual (terisi otomatis dari bulan terbanyak pada Tanggal Faktur).
+
+### Status faktur (Masukan B1/B2/B3)
+
+Jika file punya kolom `Status`, status yang diproses dipilih lewat kotak centang di atas tabel pratinjau. Pilihan
+diingat browser per jenis data. Bawaannya:
+
+| Jenis | Status yang dicentang |
+| --- | --- |
+| B1 | `APPROVED`, `CREDITED`, `UNCREDITED` |
+| B2 | `APPROVED`, `CREDITED` |
+| B3 | `UNCREDITED` |
+
+Status lain (mis. `AMENDED`, `CANCELED`) dan status kosong selalu *Dilewati* beserta alasannya. File tanpa
+kolom `Status` (mis. lampiran SPT Coretax) diproses seperti biasa. Kolom ini tidak dipakai untuk Keluaran A2.
+
+### Faktur yang sudah dijurnal atau kembar
+
+Faktur yang sudah ada di Riwayat browser ini otomatis *Dilewati* saat diunggah lagi, disertai nomor jurnal lamanya.
+B1, B2, dan B3 diperiksa bersama. Baris kembar dalam satu file (nomor, DPP, dan PPN sama) juga dilewati; jika nomornya
+sama tetapi nilainya beda, baris tetap diproses dan hanya ditandai. Hapus centang **Lewati … yang sudah dijurnal atau
+kembar** untuk tetap memprosesnya. Menghapus file dari Riwayat juga menghapus tanda sudah dijurnal.
 
 ### PPN tidak dipungut / dibebaskan
 
