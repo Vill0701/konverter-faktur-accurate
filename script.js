@@ -33,6 +33,12 @@ const MONTH_ALIASES = [
 const PERIOD_COLUMNS = ["Masa Pajak"];
 const TAX_YEAR_COLUMNS = ["Tahun Pajak"];
 
+// Faktur Masukan (B1/B2/B3): hanya status ini yang dijurnal. Faktur AMENDED
+// (sudah diganti), CANCELED (batal), dan status lain dilewati. Hanya berlaku
+// untuk file yang punya kolom Status; lampiran SPT Coretax tidak memilikinya.
+const STATUS_COLUMN = "Status";
+const PURCHASE_STATUSES = ["APPROVED", "CREDITED", "UNCREDITED"];
+
 // -----------------------------------------------------------------
 // KONFIGURASI JENIS FAKTUR
 // `columns` berisi nama-nama kolom Excel yang dicoba berurutan
@@ -165,6 +171,7 @@ const MODES = [
     accounts: purchaseAccounts(true),
     returAccount: purchaseReturnAccount(true),
     supplierAccounts: true,
+    allowedStatuses: PURCHASE_STATUSES,
     lines: purchaseLines,
   },
   {
@@ -182,6 +189,7 @@ const MODES = [
     accounts: purchaseAccounts(true),
     returAccount: purchaseReturnAccount(true),
     supplierAccounts: true,
+    allowedStatuses: PURCHASE_STATUSES,
     lines: purchaseLines,
   },
   {
@@ -206,6 +214,7 @@ const MODES = [
     accounts: purchaseAccounts(false),
     returAccount: purchaseReturnAccount(false),
     supplierAccounts: true,
+    allowedStatuses: PURCHASE_STATUSES,
     lines(r, a, total) {
       return `
             <ACCOUNTLINE operation="Add">
@@ -465,7 +474,7 @@ function accountLine(keyId, account, amount, description) {
 // jadi "Harga Jual / Penggantian / DPP" = "Harga Jual/Penggantian/DPP".
 const normKey = (s) => String(s).toLowerCase().replace(/[^a-z0-9]/g, "");
 
-function normalizeRow(row, sheetName) {
+function normalizeRow(row, sheetName, hasStatus) {
   const out = {};
   for (const [k, v] of Object.entries(row)) {
     const nk = normKey(k);
@@ -473,6 +482,8 @@ function normalizeRow(row, sheetName) {
   }
   Object.defineProperty(out, "__rowNum__", { value: row.__rowNum__ });
   Object.defineProperty(out, "__sheet__", { value: sheetName });
+  // Sel kosong tidak muncul di `row`, jadi keberadaan kolom Status dicatat terpisah
+  Object.defineProperty(out, "__hasStatus__", { value: hasStatus });
   return out;
 }
 
@@ -486,10 +497,11 @@ function readRows(worksheet, sheetName) {
   );
   const top = XLSX.utils.sheet_to_json(worksheet, { header: 1, blankrows: true }).slice(0, 20);
   const headerAt = top.findIndex((cells) => (cells || []).filter((c) => known.has(normKey(c))).length >= 2);
+  const hasStatus = (top[Math.max(headerAt, 0)] || []).some((c) => normKey(c) === normKey(STATUS_COLUMN));
   const firstRow = XLSX.utils.decode_range(worksheet["!ref"]).s.r;
   return XLSX.utils
     .sheet_to_json(worksheet, { range: firstRow + Math.max(headerAt, 0) })
-    .map((row) => normalizeRow(row, sheetName));
+    .map((row) => normalizeRow(row, sheetName, hasStatus));
 }
 
 const headersOf = (rows) => new Set(rows.flatMap((r) => Object.keys(r)));
@@ -594,6 +606,17 @@ function transactionCode(mode, row, invoiceNo) {
   return digits.length >= 16 ? digits.slice(0, 2) : null;
 }
 
+// "APPROVED, CREDITED, atau UNCREDITED"
+const listStatuses = (mode) => mode.allowedStatuses.join(", ").replace(/, (?=[^,]*$)/, ", atau ");
+
+// Alasan faktur dilewati karena statusnya, atau null jika boleh dijurnal
+function statusReason(mode, row) {
+  if (!mode.allowedStatuses || !row.__hasStatus__) return null;
+  const status = String(pick(row, [STATUS_COLUMN]) ?? "").trim().toUpperCase();
+  if (!status) return "Status faktur kosong";
+  return mode.allowedStatuses.includes(status) ? null : `Status ${status}`;
+}
+
 // `autoPeriod` = file punya kolom Masa Pajak (Masa Pajak wajib terisi per baris)
 function extractRecord(mode, row, autoPeriod = state.autoPeriod) {
   if (mode.extract) return mode.extract(mode, row, autoPeriod);
@@ -617,6 +640,8 @@ function extractRecord(mode, row, autoPeriod = state.autoPeriod) {
   }
   r.date = formatDate(r.rawDate);
   const reasons = [];
+  const badStatus = statusReason(mode, row);
+  if (badStatus) reasons.push(badStatus);
   if (!r.invoiceNo) reasons.push("Nomor faktur kosong");
   if (!/^\d{4}-\d{2}-\d{2}$/.test(String(r.date ?? ""))) reasons.push("Tanggal kosong/tidak dikenali");
   if (autoPeriod && !r.period) reasons.push("Masa Pajak kosong/tidak dikenali");
@@ -1636,6 +1661,12 @@ function renderColumnsHelp() {
     <table>${rows}
       <tr><td>Masa Pajak</td><td>${codes(PERIOD_COLUMNS)}
         <div class="muted">Opsional — menentukan bulan &amp; tahun pada nomor jurnal, mis. Januari 2026 → .2026.01. atau .26.01.</div></td></tr>
+      ${
+        mode.allowedStatuses
+          ? `<tr><td>Status</td><td>${codes([STATUS_COLUMN])}
+        <div class="muted">Opsional — jika ada, hanya faktur ${listStatuses(mode)} yang diproses; status lain (mis. AMENDED, CANCELED) dilewati.</div></td></tr>`
+          : ""
+      }
     </table>
     ${mode.columnsNote ? `<p class="muted">${mode.columnsNote}</p>` : ""}`;
 }
@@ -1869,6 +1900,8 @@ function renderFormatWarning(validCount) {
       ${
         missing.length
           ? `Kolom berikut tidak ditemukan di file: <strong>${esc(missing.join(", "))}</strong>.`
+          : state.rawRows.some((row) => statusReason(state.mode, row))
+          ? `Hanya faktur berstatus ${listStatuses(state.mode)} yang diproses; lihat alasan tiap baris di tabel.`
           : "Semua baris datanya tidak lengkap."
       }
       ${
