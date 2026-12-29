@@ -60,6 +60,22 @@ B1, B2, dan B3 diperiksa bersama. Baris kembar dalam satu file (nomor, DPP, dan 
 sama tetapi nilainya beda, baris tetap diproses dan hanya ditandai. Hapus centang **Lewati … yang sudah dijurnal atau
 kembar** untuk tetap memprosesnya. Menghapus file dari Riwayat juga menghapus tanda sudah dijurnal.
 
+### Memilih faktur & rekap
+
+- Tabel pratinjau bisa dicari (nomor, nama, NPWP, atau nomor jurnal), dan tiap faktur bisa dihapus centangnya agar
+  tidak dijurnal. Centang di judul tabel berlaku untuk semua baris hasil filter/pencarian.
+- **Rekap per masa & per akun** menampilkan jumlah faktur, DPP, PPN, serta total debit/kredit tiap akun dari jurnal
+  yang akan dibuat. **Unduh rekap Excel** menyertakan daftar faktur yang dijurnal dan yang dilewati.
+
+### Perusahaan & cadangan
+
+Tombol nama perusahaan di kanan atas membuka pengaturan ini:
+
+- **Perusahaan:** nomor akun, daftar supplier, pilihan status, nomor urut terakhir, dan riwayat terpisah untuk tiap
+  perusahaan. Data yang sudah ada sebelumnya menjadi milik *Perusahaan utama* (namanya bisa diganti).
+- **Cadangan:** satu file JSON berisi data semua perusahaan. *Pulihkan dari file* **mengganti** seluruh data di browser
+  tersebut. File ini berisi data faktur dan tidak dienkripsi.
+
 ### PPN tidak dipungut / dibebaskan
 
 Kode transaksi diambil dari kolom `Kode Transaksi` atau, jika tidak ada, dari 2 digit pertama nomor faktur.
