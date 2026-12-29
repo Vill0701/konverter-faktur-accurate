@@ -16,7 +16,7 @@ Jenis data yang didukung:
 | Masukan B3 | Pembelian, PPN tidak dikreditkan | `PEMB.NON.YYYY.MM.001` |
 | PPh 21 Gaji Karyawan | Biaya gaji, hutang gaji & hutang PPh 21 (lampiran SPT Masa PPh 21) | `GAJI.YYYY.MM.001` |
 
-`YYYY.MM` diambil otomatis dari kolom **Masa Pajak** di Excel (mis. `Januari 2026` → `2026.01`), nomor urut
+`YYYY.MM` diambil otomatis dari kolom **Masa Pajak** (atau **Masa**) di Excel (mis. `Januari 2026` → `2026.01`), nomor urut
 (`001`) diisi pengguna. Jika satu file berisi beberapa masa pajak, nomor urut dihitung terpisah per masa pajak.
 Setiap masa pajak di file tampil sebagai daftar centang di langkah 2: hanya masa pajak yang dicentang yang
 dikonversi, baris lainnya ditandai *Dilewati: di luar masa pajak yang dipilih*. Bawaannya semua dicentang.
@@ -36,7 +36,7 @@ Format daftar faktur Keluaran/Masukan juga didukung:
 `Kode Transaksi`, `Harga Jual / Penggantian`, `DPP Nilai Lain`, `PPN`, `PPnBM`, `Status`, `Referensi`
 (Masukan: ditambah `Status Pengkreditan` dan `Masa Pengkreditan`). DPP jurnal diambil dari
 `Harga Jual / Penggantian`; kolom `DPP Nilai Lain`, `PPnBM`, `Referensi`, `Status Pengkreditan`,
-dan `Masa Pengkreditan` tidak dipakai. Format ini tidak punya kolom Masa Pajak, jadi bulan & tahun jurnal
+dan `Masa Pengkreditan` tidak dipakai. Jika file tidak punya kolom `Masa Pajak`/`Masa`, bulan & tahun jurnal
 dipilih manual (terisi otomatis dari bulan terbanyak pada Tanggal Faktur).
 
 ### Status faktur (Masukan B1/B2/B3)

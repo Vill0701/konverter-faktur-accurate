@@ -30,7 +30,8 @@ const MONTH_ALIASES = [
 ];
 
 // Kolom Masa Pajak (mis. "Januari 2026") menentukan YY.MM pada nomor jurnal.
-const PERIOD_COLUMNS = ["Masa Pajak"];
+// File rekap faktur menamainya "Masa"; Masa Pajak diutamakan jika keduanya ada.
+const PERIOD_COLUMNS = ["Masa Pajak", "Masa"];
 const TAX_YEAR_COLUMNS = ["Tahun Pajak"];
 
 // Faktur Masukan (B1/B2/B3): hanya status ini yang dijurnal. Faktur AMENDED
