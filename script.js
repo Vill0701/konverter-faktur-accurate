@@ -38,6 +38,7 @@ const TAX_YEAR_COLUMNS = ["Tahun Pajak"];
 // (sudah diganti), CANCELED (batal), dan status lain dilewati. Hanya berlaku
 // untuk file yang punya kolom Status; lampiran SPT Coretax tidak memilikinya.
 const STATUS_COLUMN = "Status";
+// Yang dicentang bisa diubah per jenis data; `defaultStatuses` = bawaannya.
 const PURCHASE_STATUSES = ["APPROVED", "CREDITED", "UNCREDITED"];
 
 // -----------------------------------------------------------------
@@ -173,6 +174,7 @@ const MODES = [
     returAccount: purchaseReturnAccount(true),
     supplierAccounts: true,
     allowedStatuses: PURCHASE_STATUSES,
+    defaultStatuses: PURCHASE_STATUSES,
     lines: purchaseLines,
   },
   {
@@ -191,6 +193,7 @@ const MODES = [
     returAccount: purchaseReturnAccount(true),
     supplierAccounts: true,
     allowedStatuses: PURCHASE_STATUSES,
+    defaultStatuses: ["APPROVED", "CREDITED"],
     lines: purchaseLines,
   },
   {
@@ -216,6 +219,7 @@ const MODES = [
     returAccount: purchaseReturnAccount(false),
     supplierAccounts: true,
     allowedStatuses: PURCHASE_STATUSES,
+    defaultStatuses: ["UNCREDITED"],
     lines(r, a, total) {
       return `
             <ACCOUNTLINE operation="Add">
@@ -607,15 +611,21 @@ function transactionCode(mode, row, invoiceNo) {
   return digits.length >= 16 ? digits.slice(0, 2) : null;
 }
 
-// "APPROVED, CREDITED, atau UNCREDITED"
-const listStatuses = (mode) => mode.allowedStatuses.join(", ").replace(/, (?=[^,]*$)/, ", atau ");
+// Status yang dicentang untuk `mode` (diingat browser per jenis data)
+function checkedStatuses(mode) {
+  const saved = load(`statuses.${mode.category}`, null);
+  return mode.allowedStatuses.filter((s) => (Array.isArray(saved) ? saved : mode.defaultStatuses).includes(s));
+}
+
+const rowStatus = (row) => String(pick(row, [STATUS_COLUMN]) ?? "").trim().toUpperCase();
 
 // Alasan faktur dilewati karena statusnya, atau null jika boleh dijurnal
 function statusReason(mode, row) {
   if (!mode.allowedStatuses || !row.__hasStatus__) return null;
-  const status = String(pick(row, [STATUS_COLUMN]) ?? "").trim().toUpperCase();
+  const status = rowStatus(row);
   if (!status) return "Status faktur kosong";
-  return mode.allowedStatuses.includes(status) ? null : `Status ${status}`;
+  if (!mode.allowedStatuses.includes(status)) return `Status ${status}`;
+  return checkedStatuses(mode).includes(status) ? null : `Status ${status} tidak dicentang`;
 }
 
 // `autoPeriod` = file punya kolom Masa Pajak (Masa Pajak wajib terisi per baris)
@@ -802,6 +812,10 @@ const el = {
   previewArea: $("previewArea"),
   stats: $("stats"),
   formatWarning: $("formatWarning"),
+  statusFilter: $("statusFilter"),
+  dupOption: $("dupOption"),
+  dupLabel: $("dupLabel"),
+  skipDup: $("skipDup"),
   rowFilter: $("rowFilter"),
   docHeader: $("docHeader"),
   partyHeader: $("partyHeader"),
@@ -844,6 +858,10 @@ const state = {
   // masa pajak "YYMM" yang TIDAK dicentang (tidak dikonversi); dikosongkan
   // setiap kali file baru dimuat, jadi bawaannya semua masa pajak ikut
   periodOff: new Set(),
+  // faktur yang sudah ada di riwayat (lihat refreshJournaled), dan apakah
+  // faktur tersebut serta faktur kembar dilewati; aktif lagi setiap file/jenis data baru
+  journaled: new Map(),
+  skipDup: true,
   // digit tahun di nomor jurnal: 4 (PENJ.2026.01.001) atau 2 (PENJ.26.01.001);
   // berlaku untuk semua jenis data dan diingat di browser
   yearDigits: 4,
@@ -867,6 +885,9 @@ function esc(v) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 }
+
+const unesc = (s) =>
+  s.replace(/&quot;/g, '"').replace(/&gt;/g, ">").replace(/&lt;/g, "<").replace(/&amp;/g, "&");
 
 function store(key, value) {
   try {
@@ -971,20 +992,104 @@ function periodChoices() {
     .map((key) => ({ key, count: counts[key], on: !state.periodOff.has(key) }));
 }
 
-// Baris yang masa pajaknya tidak dicentang ikut "Dilewati" dengan alasan
-// sendiri. Status asli baris disimpan (baseValid dkk.) supaya bisa dicentang lagi.
+// Baris yang lengkap datanya tetap bisa "Dilewati" karena pilihan user: masa
+// pajaknya tidak dicentang, atau faktur sudah pernah dijurnal/kembar. Status asli
+// baris disimpan (baseValid dkk.) supaya pilihan bisa diubah lagi.
 const OUTSIDE_REASON = "Di luar masa pajak yang dipilih";
-function applyPeriodFilter() {
+function applyRowFilters() {
+  const seen = new Map();
   for (const r of state.records) {
     if (r.baseValid === undefined) {
       r.baseValid = r.valid;
       r.baseRetur = r.retur;
+      r.baseReasons = r.reasons;
     }
     r.outside = state.autoPeriod && r.baseValid && state.periodOff.has(r.period);
-    r.valid = r.baseValid && !r.outside;
-    r.retur = r.baseRetur && !r.outside;
-    r.reasons = r.outside ? [OUTSIDE_REASON] : r.reasons.filter((x) => x !== OUTSIDE_REASON);
+    r.dupReason = null;
+    r.sameNo = null;
+    if (r.baseValid) {
+      const key = docKey(state.mode, r);
+      const done = state.journaled.get(key);
+      const first = seen.get(key);
+      if (!first) seen.set(key, r);
+      if (done) r.dupReason = `Sudah dijurnal: ${done.jv} (${done.where})`;
+      else if (first && first.dpp === r.dpp && first.ppn === r.ppn) r.dupReason = `Kembar dengan ${rowLabel(first, r)}`;
+      // Nomor sama tetapi nilainya beda: tetap diproses, hanya ditandai
+      else if (first) r.sameNo = `Nomor sama dgn ${rowLabel(first, r)}`;
+    }
+    const skipDup = !r.outside && !!r.dupReason && state.skipDup;
+    r.valid = r.baseValid && !r.outside && !skipDup;
+    r.retur = r.baseRetur && r.valid;
+    r.reasons = r.outside ? [OUTSIDE_REASON] : skipDup ? [r.dupReason] : r.baseReasons;
   }
+}
+
+const rowLabel = (r, from) => `baris ${r.rowNum}${r.sheet !== from.sheet ? ` sheet ${r.sheet}` : ""}`;
+
+// -----------------------------------------------------------------
+// FAKTUR YANG SUDAH PERNAH DIJURNAL
+// Dikenali dari riwayat di browser ini: state.journaled = Map kunci dokumen ->
+// { jv, where }. Menghapus file dari riwayat juga menghapus tandanya.
+// -----------------------------------------------------------------
+// B1/B2/B3 satu kelompok, jadi faktur yang sudah dijurnal di B2 dikenali di B3.
+// Nomor faktur pajak (≥ 15 digit) unik; nomor lain (dokumen impor, invoice)
+// bisa sama antar supplier, jadi nama ikut dibandingkan. Retur boleh berkali-kali
+// atas faktur yang sama, jadi dibedakan lewat nilainya.
+function docKey(mode, r) {
+  const no = String(r.invoiceNo).toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^0+/, "");
+  return [
+    mode.supplierAccounts ? "purchase" : mode.category,
+    no,
+    /^\d{15,}$/.test(no) ? "" : normKey(r.name),
+    r.total < 0 ? Math.abs(r.total) : "",
+  ].join("|");
+}
+
+// Daftar [kunci, nomor jurnal] satu file riwayat. Riwayat versi lama belum
+// menyimpan `docs`, jadi dibaca dari keterangan jurnal di XML-nya.
+function docsOf(item) {
+  if (item.docs) return item.docs;
+  const mode = MODES.find((m) => m.category === item.category);
+  if (!mode) return [];
+  const tag = (jv, name) => {
+    const m = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(jv);
+    return m ? unesc(m[1]) : "";
+  };
+  return item.xml_content
+    .split("<JV ")
+    .slice(1)
+    .map((jv) => {
+      const parts = tag(jv, "TRANSDESCRIPTION").split(mode.descSep ?? " - ");
+      const invoiceNo = parts.pop();
+      parts.pop(); // NPWP, atau masa pajak untuk PPh 21
+      let name = parts.join(mode.descSep ?? " - ");
+      if (mode.describe) name = name.replace(/^\S+ /, ""); // "Gaji BUDI" -> "BUDI"
+      const amount = Number(tag(jv, "JVAMOUNT"));
+      // Baris pertama jurnal bernilai minus = retur
+      const total = Number(tag(jv, "GLAMOUNT")) < 0 ? -amount : amount;
+      return [docKey(mode, { invoiceNo, name, total }), tag(jv, "JVNUMBER")];
+    });
+}
+
+async function refreshJournaled() {
+  try {
+    const items = (await historyDb.all()).sort((a, b) => a.id - b.id);
+    const map = new Map();
+    for (const item of items) {
+      const mode = MODES.find((m) => m.category === item.category);
+      const where = mode ? mode.title.replace("Faktur Pajak ", "") : item.category;
+      for (const [key, jv] of docsOf(item)) map.set(key, { jv, where });
+    }
+    state.journaled = map;
+  } catch (err) {
+    console.error("Gagal membaca faktur yang sudah dijurnal:", err);
+  }
+}
+
+// Pilihan baris berubah (masa pajak, status, faktur kembar, riwayat)
+function refilterRows() {
+  applyRowFilters();
+  updateAll();
 }
 
 // Faktur valid dikelompokkan per periode jurnal: [{ key: "2601", count, start }].
@@ -1064,6 +1169,7 @@ function setMode(id) {
   state.mode = mode;
   // Jenis data lain biasanya ada di sheet lain: kembali ke pilihan otomatis
   if (changed) state.sheetChoice = "";
+  if (changed) state.skipDup = true;
   store("lastMode", mode.id);
 
   el.modeGrid.querySelectorAll("[data-mode]").forEach((c) => {
@@ -1149,9 +1255,8 @@ function renderPeriod() {
     if (!box) return;
     if (box.checked) state.periodOff.delete(box.dataset.periodOn);
     else state.periodOff.add(box.dataset.periodOn);
-    applyPeriodFilter();
     hideResult();
-    updateAll();
+    refilterRows();
   });
   el.periodList.addEventListener("click", (e) => {
     const chip = e.target.closest("[data-continue]");
@@ -1247,7 +1352,8 @@ function renderPeriods(groups) {
     row.querySelector("[data-period-on]").checked = c.on;
     row.querySelector("[data-start]").disabled = !c.on;
     row.querySelector(".period-count").textContent = c.on ? `${c.count} ${noun}` : `${c.count} ${noun} · tidak dikonversi`;
-    if (!c.on) {
+    // Dicentang tetapi tanpa jurnal: semua fakturnya sudah pernah dijurnal
+    if (!c.on || !groups.some((g) => g.key === c.key)) {
       row.querySelector(".period-range").innerHTML = `<span class="muted small">Dilewati</span>`;
       row.querySelector("[data-continue]").classList.add("hidden");
     }
@@ -1665,7 +1771,7 @@ function renderColumnsHelp() {
       ${
         mode.allowedStatuses
           ? `<tr><td>Status</td><td>${codes([STATUS_COLUMN])}
-        <div class="muted">Opsional — jika ada, hanya faktur ${listStatuses(mode)} yang diproses; status lain (mis. AMENDED, CANCELED) dilewati.</div></td></tr>`
+        <div class="muted">Opsional — jika ada, hanya faktur ${mode.allowedStatuses.join("/")} yang bisa diproses, sesuai status yang dicentang di atas tabel pratinjau; status lain (mis. AMENDED, CANCELED) selalu dilewati.</div></td></tr>`
           : ""
       }
     </table>
@@ -1684,9 +1790,10 @@ function handleFile(file) {
   }
 
   const reader = new FileReader();
-  reader.onload = (event) => {
+  reader.onload = async (event) => {
     try {
       const workbook = XLSX.read(event.target.result, { type: "array" });
+      await refreshJournaled();
       // Semua sheet dibaca; jenis data yang menentukan sheet mana yang dipakai
       state.sheets = workbook.SheetNames.map((name) => ({ name, rows: readRows(workbook.Sheets[name], name) }));
       state.sheetChoice = "";
@@ -1705,6 +1812,7 @@ function handleFile(file) {
 function loadSheets() {
   resetPeriods();
   state.filter = "all";
+  state.skipDup = true;
   hideResult();
   processRows();
   if (state.autoPeriod) announcePeriods();
@@ -1726,7 +1834,7 @@ function processRows() {
     const unique = new Set(sheets.map((s) => short(s.name))).size === sheets.length;
     for (const r of state.records) r.tag = unique ? short(r.sheet) : r.sheet;
   }
-  applyPeriodFilter();
+  applyRowFilters();
 }
 
 function announcePeriods() {
@@ -1798,6 +1906,7 @@ function renderFile(jvs = jvNumbers(periodGroups())) {
     <div class="stat"><div class="stat-label">Total ${esc(labels.base)}</div><div class="stat-value" title="${fmtNum(sum("dpp"))}">${fmtNum(sum("dpp"))}</div></div>
     <div class="stat"><div class="stat-label">Total ${esc(labels.tax)}</div><div class="stat-value" title="${fmtNum(sum("ppn"))}">${fmtNum(sum("ppn"))}</div></div>`;
 
+  renderRowOptions();
   renderFormatWarning(valid.length);
 
   // Filter (tombol "Retur" hanya muncul jika ada faktur retur)
@@ -1824,6 +1933,12 @@ function renderFile(jvs = jvNumbers(periodGroups())) {
         <td class="inv">${esc(r.invoiceNo ?? "–")}<div class="npwp">${
           r.tag ? `<span class="code-tag" title="Sheet ${esc(r.sheet)}">${esc(r.tag)}</span> ` : ""
         }${r.retur ? `<span class="code-tag retur">Retur</span> ` : ""}${
+          r.dupReason && r.valid
+            ? `<span class="code-tag dup" title="${esc(r.dupReason)}">Jurnal ganda</span> `
+            : r.sameNo
+            ? `<span class="code-tag dup" title="Nilainya berbeda, jadi tetap diproses">${esc(r.sameNo)}</span> `
+            : ""
+        }${
           r.code ? `<span class="code-tag">Kode ${esc(r.code)}</span> ` : ""
         }${displayDate(r.date)}</div></td>
         <td class="name">${esc(r.name ?? "–")}<div class="npwp">${esc(r.nameNote ?? r.npwp ?? "")}</div>${purchaseTag(r)}</td>
@@ -1846,6 +1961,34 @@ function renderFile(jvs = jvNumbers(periodGroups())) {
     `<tr class="empty-row"><td colspan="7">${
       state.records.length ? "Tidak ada baris untuk filter ini." : "File tidak berisi data."
     }</td></tr>`;
+}
+
+// Centang status faktur & "Lewati faktur yang sudah dijurnal" di atas tabel.
+// Baris yang masa pajaknya tidak dicentang tidak ikut dihitung.
+function renderRowOptions() {
+  const mode = state.mode;
+  const hasStatus = !!mode.allowedStatuses && state.rawRows.some((row) => row.__hasStatus__);
+  el.statusFilter.classList.toggle("hidden", !hasStatus);
+  if (hasStatus) {
+    const counts = {};
+    state.rawRows.forEach((row, i) => {
+      if (state.autoPeriod && state.periodOff.has(state.records[i].period)) return;
+      counts[rowStatus(row)] = (counts[rowStatus(row)] || 0) + 1;
+    });
+    const checked = checkedStatuses(mode);
+    el.statusFilter.querySelectorAll("[data-status]").forEach((box) => {
+      box.checked = checked.includes(box.dataset.status);
+      box.parentElement.querySelector(".count").textContent = counts[box.dataset.status] || 0;
+    });
+  }
+  const dups = state.records.filter((r) => r.dupReason && !r.outside);
+  const done = dups.filter((r) => state.journaled.has(docKey(mode, r))).length;
+  const parts = [];
+  if (done) parts.push(`${done} sudah pernah dijurnal`);
+  if (dups.length > done) parts.push(`${dups.length - done} kembar di file ini`);
+  el.dupOption.classList.toggle("hidden", !dups.length);
+  el.skipDup.checked = state.skipDup;
+  el.dupLabel.textContent = `Lewati ${nounOf(mode)} yang sudah dijurnal atau kembar (${parts.join(", ")})`;
 }
 
 // Dropdown "Sheet yang dikonversi", hanya untuk file dengan lebih dari 1 sheet.
@@ -1878,6 +2021,15 @@ function renderFormatWarning(validCount) {
     el.formatWarning.classList.add("hidden");
     return;
   }
+  // Semua faktur yang cocok sudah pernah dijurnal: bukan salah format/jenis data
+  if (state.records.some((r) => r.dupReason && !r.outside)) {
+    el.formatWarning.innerHTML = `${icon("i-alert")}<div class="notice-body">
+      <strong>Tidak ada ${nounOf(state.mode)} baru.</strong>
+      Semua ${nounOf(state.mode)} pada pilihan ini sudah pernah dijurnal. Untuk membuat jurnalnya lagi, hapus centang
+      "Lewati" di atas atau hapus file lamanya dari Riwayat.</div>`;
+    el.formatWarning.classList.remove("hidden");
+    return;
+  }
   const headers = headersOf(state.rawRows);
   const labels = fieldLabels(state.mode);
   const missing = missingColumns(state.mode, headers).map((k) => labels[k]);
@@ -1902,7 +2054,9 @@ function renderFormatWarning(validCount) {
         missing.length
           ? `Kolom berikut tidak ditemukan di file: <strong>${esc(missing.join(", "))}</strong>.`
           : state.rawRows.some((row) => statusReason(state.mode, row))
-          ? `Hanya faktur berstatus ${listStatuses(state.mode)} yang diproses; lihat alasan tiap baris di tabel.`
+          ? checkedStatuses(state.mode).length
+            ? `Hanya faktur berstatus ${checkedStatuses(state.mode).join(", ")} yang diproses; lihat alasan tiap baris di tabel.`
+            : "Centang minimal satu status faktur."
           : "Semua baris datanya tidak lengkap."
       }
       ${
@@ -1954,7 +2108,7 @@ function readiness(groups) {
   const [first] = groups;
   const noun = nounOf(state.mode);
   const choices = periodChoices();
-  const noneChecked = choices.length > 0 && !groups.length;
+  const noneChecked = choices.length > 0 && choices.every((c) => !c.on);
 
   return [
     { ok: true, label: "Jenis data", sub: state.mode.title, step: "step1" },
@@ -2031,7 +2185,9 @@ function convert() {
   const valid = state.records.filter((r) => r.valid);
   if (!valid.length) return;
 
-  const xml = buildXml(state.mode, state.records, accounts, jvNumbers(groups));
+  const jvs = jvNumbers(groups);
+  const xml = buildXml(state.mode, state.records, accounts, jvs);
+  const docs = state.records.flatMap((r, i) => (r.valid ? [[docKey(state.mode, r), jvs[i]]] : []));
   const keys = groups.map((g) => g.key);
   const span = keys.length > 1 ? `${keys[0]}-${keys[keys.length - 1]}` : keys[0];
   const filename = `${state.mode.category}_${span}_${Date.now()}.xml`;
@@ -2052,7 +2208,7 @@ function convert() {
     const last = g.start + g.count - 1;
     store(lastIndexKey(g.key), Math.max(last, load(lastIndexKey(g.key), 0)));
   }
-  saveToHistory(filename, xml);
+  saveToHistory(filename, xml, docs);
   toast(`${valid.length} jurnal berhasil dibuat.`, "success");
   el.resultCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
@@ -2095,6 +2251,7 @@ const historyDb = (() => {
   return {
     add: (item) => run("readwrite", (s) => s.add(item)),
     list: (category) => run("readonly", (s) => s.index("category").getAll(category)),
+    all: () => run("readonly", (s) => s.getAll()),
     get: (id) => run("readonly", (s) => s.get(id)),
     remove: (id) => run("readwrite", (s) => s.delete(id)),
     // Tanpa `category`: hitung/hapus riwayat semua jenis data
@@ -2125,16 +2282,20 @@ function setStorageStatus(ok) {
     : "Browser tidak mengizinkan penyimpanan (mis. mode penyamaran). Konversi tetap bisa, tetapi riwayat tidak tersimpan.";
 }
 
-async function saveToHistory(filename, content) {
+async function saveToHistory(filename, content, docs) {
   if (!state.storageOk) return;
   try {
     await historyDb.add({
       category: state.mode.category,
       filename,
       xml_content: content,
+      docs,
       created_at: new Date().toISOString(),
     });
     loadHistory();
+    // Pratinjau sengaja tidak disaring ulang di sini, supaya file bisa langsung
+    // dibuat lagi (mis. salah akun); tandanya berlaku saat pilihan/file berubah.
+    await refreshJournaled();
   } catch (err) {
     console.error("Gagal menyimpan riwayat:", err);
     toast("File XML dibuat, tetapi gagal disimpan ke riwayat.", "error");
@@ -2212,13 +2373,16 @@ async function downloadFromHistory(id, filename) {
 async function deleteHistory(id, title, when) {
   const ok = await confirmDialog(
     "Hapus dari riwayat?",
-    `${title} (dibuat ${when}) akan dihapus permanen dari riwayat. File yang sudah Anda unduh tidak terpengaruh.`
+    `${title} (dibuat ${when}) akan dihapus permanen dari riwayat. File yang sudah Anda unduh tidak terpengaruh, ` +
+      `tetapi ${nounOf(state.mode)} di dalamnya tidak lagi ditandai sudah dijurnal.`
   );
   if (!ok) return;
   try {
     await historyDb.remove(id);
     toast("File dihapus dari riwayat.", "success");
     loadHistory();
+    await refreshJournaled();
+    refilterRows();
   } catch (_) {
     toast("Gagal menghapus data.", "error");
   }
@@ -2234,7 +2398,7 @@ async function deleteAllHistory() {
     const ok = await confirmDialog(
       "Hapus semua riwayat?",
       `Semua ${own} file riwayat ${state.mode.title.replace("Faktur Pajak ", "")} akan dihapus permanen. ` +
-        "File yang sudah Anda unduh tidak terpengaruh.",
+        `File yang sudah Anda unduh tidak terpengaruh, tetapi ${nounOf(state.mode)} di dalamnya tidak lagi ditandai sudah dijurnal.`,
       "Hapus semua",
       others ? `Hapus juga riwayat jenis data lain (${others} file)` : null
     );
@@ -2243,6 +2407,8 @@ async function deleteAllHistory() {
     await historyDb.removeAll(everything ? undefined : category);
     toast(`${everything ? all : own} file dihapus dari riwayat.`, "success");
     loadHistory();
+    await refreshJournaled();
+    refilterRows();
   } catch (_) {
     toast("Gagal menghapus riwayat.", "error");
   }
@@ -2289,6 +2455,18 @@ function bindEvents() {
   window.addEventListener("dragover", (e) => e.preventDefault());
   window.addEventListener("drop", (e) => e.preventDefault());
 
+  el.statusFilter.addEventListener("change", () => {
+    const on = [...el.statusFilter.querySelectorAll("[data-status]:checked")].map((b) => b.dataset.status);
+    store(`statuses.${state.mode.category}`, on);
+    hideResult();
+    processRows();
+    updateAll();
+  });
+  el.skipDup.addEventListener("change", () => {
+    state.skipDup = el.skipDup.checked;
+    hideResult();
+    refilterRows();
+  });
   el.rowFilter.addEventListener("click", (e) => {
     const b = e.target.closest("[data-filter]");
     if (!b) return;

@@ -41,9 +41,24 @@ dipilih manual (terisi otomatis dari bulan terbanyak pada Tanggal Faktur).
 
 ### Status faktur (Masukan B1/B2/B3)
 
-Jika file punya kolom `Status`, hanya faktur berstatus `APPROVED`, `CREDITED`, atau `UNCREDITED` yang dijurnal.
-Status lain (mis. `AMENDED`, `CANCELED`) dan status kosong ditandai *Dilewati* beserta alasannya. File tanpa
+Jika file punya kolom `Status`, status yang diproses dipilih lewat kotak centang di atas tabel pratinjau. Pilihan
+diingat browser per jenis data. Bawaannya:
+
+| Jenis | Status yang dicentang |
+| --- | --- |
+| B1 | `APPROVED`, `CREDITED`, `UNCREDITED` |
+| B2 | `APPROVED`, `CREDITED` |
+| B3 | `UNCREDITED` |
+
+Status lain (mis. `AMENDED`, `CANCELED`) dan status kosong selalu *Dilewati* beserta alasannya. File tanpa
 kolom `Status` (mis. lampiran SPT Coretax) diproses seperti biasa. Kolom ini tidak dipakai untuk Keluaran A2.
+
+### Faktur yang sudah dijurnal atau kembar
+
+Faktur yang sudah ada di Riwayat browser ini otomatis *Dilewati* saat diunggah lagi, disertai nomor jurnal lamanya.
+B1, B2, dan B3 diperiksa bersama. Baris kembar dalam satu file (nomor, DPP, dan PPN sama) juga dilewati; jika nomornya
+sama tetapi nilainya beda, baris tetap diproses dan hanya ditandai. Hapus centang **Lewati … yang sudah dijurnal atau
+kembar** untuk tetap memprosesnya. Menghapus file dari Riwayat juga menghapus tanda sudah dijurnal.
 
 ### PPN tidak dipungut / dibebaskan
 
